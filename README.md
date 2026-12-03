@@ -8,7 +8,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/virahitvin8/StepGuide-Studio?style=for-the-badge&label=LATEST%20RELEASE&color=EF4444)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)
 [![Windows](https://img.shields.io/badge/DOWNLOAD-WINDOWS%20(.EXE)-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)
 [![macOS](https://img.shields.io/badge/DOWNLOAD-MACOS%20(.APP)-0F172A?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)
-[![Linux](https://img.shields.io/badge/DOWNLOAD-LINUX-F97316?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)
+[![Linux](https://img.shields.io/badge/DOWNLOAD-LINUX%20(.AppImage)-F97316?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)
 
 </div>
 
@@ -51,6 +51,6 @@ Showing someone how to complete a task on a computer usually means taking dozens
 
 <br/>
 
-**[Download for Windows (.exe)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)** · **[Download for macOS (.zip)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)** · **[Download for Linux (.tar.gz)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)**
+**[Download for Windows (.exe)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)** · **[Download for macOS (.zip)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)** · **[Download for Linux (.AppImage / .tar.gz)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)**
 
 </div>

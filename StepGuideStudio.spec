@@ -21,6 +21,7 @@ datas = []
 for rel_path, dest_dir in [
     (os.path.join("assets", "logo.png"), "assets"),
     (os.path.join("assets", "logo.ico"), "assets"),
+    (os.path.join("assets", "logo.icns"), "assets"),
     (os.path.join("assets", "logo.svg"), "assets"),
 ]:
     abs_path = os.path.join(SPEC_DIR, rel_path)
@@ -93,8 +94,21 @@ pyz = PYZ(a.pure)
 
 ico_path = os.path.join(SPEC_DIR, "assets", "logo.ico")
 png_path = os.path.join(SPEC_DIR, "assets", "logo.png")
+icns_path = os.path.join(SPEC_DIR, "assets", "logo.icns")
+
+# macOS only honours a real .icns for the .app icon; a bare .png is ignored and the
+# bundle ships with the generic application icon, so derive one from logo.png here.
+if IS_MAC and os.path.exists(png_path) and not os.path.exists(icns_path):
+    try:
+        from PIL import Image
+
+        Image.open(png_path).convert("RGBA").save(icns_path, format="ICNS")
+        print("[spec] Generated macOS icon:", icns_path)
+    except Exception as exc:  # pragma: no cover - build-time best effort
+        print("[spec] Could not generate .icns:", exc)
+
 win_icon = ico_path if (IS_WIN and os.path.exists(ico_path)) else None
-mac_icon = png_path if (IS_MAC and os.path.exists(png_path)) else None
+mac_icon = icns_path if (IS_MAC and os.path.exists(icns_path)) else None
 
 if IS_MAC:
     exe = EXE(

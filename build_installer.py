@@ -70,23 +70,75 @@ def package_artifact(target: Path) -> Path:
     archive_stem = DIST_DIR / f"StepGuideStudio-{system}-{arch}"
 
     if platform.system() == "Linux":
-        out = Path(
-            shutil.make_archive(
-                str(archive_stem),
-                "gztar",
-                root_dir=str(target.parent),
-                base_dir=target.name,
-            )
+        import stat
+        import tarfile
+
+        bundle_dir = BUILD_DIR / "linux_bundle"
+        if bundle_dir.exists():
+            shutil.rmtree(bundle_dir)
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+
+        bin_dest = bundle_dir / "StepGuideStudio"
+        shutil.copy2(target, bin_dest)
+        bin_dest.chmod(bin_dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+        shutil.copy2(ROOT / "assets" / "logo.png", bundle_dir / "logo.png")
+
+        desktop_file = bundle_dir / "StepGuideStudio.desktop"
+        desktop_file.write_text(
+            "\n".join(
+                [
+                    "[Desktop Entry]",
+                    "Type=Application",
+                    "Name=StepGuide Studio",
+                    "GenericName=Desktop Step-by-Step Guide Recorder",
+                    "Comment=Capture clicks and screenshots into annotated PDF, DOCX, HTML, and MP4 step-by-step guides",
+                    "Exec=StepGuideStudio",
+                    "Icon=stepguide-studio",
+                    "Terminal=false",
+                    "Categories=Office;Utility;Documentation;",
+                    "StartupNotify=true",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
         )
-    else:
-        out = Path(
-            shutil.make_archive(
-                str(archive_stem),
-                "zip",
-                root_dir=str(target.parent),
-                base_dir=target.name,
-            )
+
+        install_sh = bundle_dir / "install.sh"
+        install_sh.write_text(
+            "\n".join(
+                [
+                    "#!/usr/bin/env bash",
+                    "set -euo pipefail",
+                    'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
+                    'mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"',
+                    'install -m 755 "$SCRIPT_DIR/StepGuideStudio" "$HOME/.local/bin/StepGuideStudio"',
+                    'install -m 644 "$SCRIPT_DIR/logo.png" "$HOME/.local/share/icons/hicolor/256x256/apps/stepguide-studio.png"',
+                    'sed "s|^Exec=.*|Exec=$HOME/.local/bin/StepGuideStudio|" "$SCRIPT_DIR/StepGuideStudio.desktop" > "$HOME/.local/share/applications/stepguide-studio.desktop"',
+                    'chmod 644 "$HOME/.local/share/applications/stepguide-studio.desktop"',
+                    'command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" || true',
+                    'echo "Installed StepGuide Studio to $HOME/.local/bin/StepGuideStudio"',
+                    "",
+                ]
+            ),
+            encoding="utf-8",
         )
+        install_sh.chmod(install_sh.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+        out = Path(f"{archive_stem}.tar.gz")
+        with tarfile.open(out, "w:gz") as tf:
+            for item in sorted(bundle_dir.iterdir()):
+                tf.add(item, arcname=item.name)
+        return out
+
+    out = Path(
+        shutil.make_archive(
+            str(archive_stem),
+            "zip",
+            root_dir=str(target.parent),
+            base_dir=target.name,
+        )
+    )
     return out
 
 

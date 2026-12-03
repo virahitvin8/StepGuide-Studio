@@ -24,9 +24,11 @@ jobs:
           - os: macos-latest
             artifact_name: StepGuideStudio-macos
             asset_glob: dist/StepGuideStudio-macos.zip
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             artifact_name: StepGuideStudio-linux
-            asset_glob: dist/StepGuideStudio-linux-*.tar.gz
+            asset_glob: |
+              dist/StepGuideStudio-linux-*.tar.gz
+              dist/StepGuideStudio-linux-*.AppImage
 
     steps:
       - name: Check out repository
@@ -52,7 +54,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-tk x11-utils scrot xvfb
+          sudo apt-get install -y python3-tk x11-utils scrot xvfb libfuse2
 
       - name: Install Python dependencies
         run: |
@@ -78,16 +80,52 @@ jobs:
           python build_installer.py
           Copy-Item "dist/StepGuideStudio.exe" "dist/StepGuideStudio-windows-x86_64.exe" -Force
 
-      - name: Build macOS .app bundle
+      - name: Build macOS .app bundle with native ICNS icon
         if: runner.os == 'macOS'
         run: |
+          mkdir -p build/StepGuideStudio.iconset
+          sips -z 16 16     assets/logo.png --out build/StepGuideStudio.iconset/icon_16x16.png
+          sips -z 32 32     assets/logo.png --out build/StepGuideStudio.iconset/icon_16x16@2x.png
+          sips -z 32 32     assets/logo.png --out build/StepGuideStudio.iconset/icon_32x32.png
+          sips -z 64 64     assets/logo.png --out build/StepGuideStudio.iconset/icon_32x32@2x.png
+          sips -z 128 128   assets/logo.png --out build/StepGuideStudio.iconset/icon_128x128.png
+          sips -z 256 256   assets/logo.png --out build/StepGuideStudio.iconset/icon_128x128@2x.png
+          sips -z 256 256   assets/logo.png --out build/StepGuideStudio.iconset/icon_256x256.png
+          cp assets/logo.png build/StepGuideStudio.iconset/icon_256x256@2x.png
+          iconutil -c icns build/StepGuideStudio.iconset -o assets/logo.icns
           python build_installer.py
           ditto -c -k --sequesterRsrc --keepParent "dist/StepGuide Studio.app" "dist/StepGuideStudio-macos.zip"
 
-      - name: Build Linux standalone binary
+      - name: Build Linux standalone bundle and AppImage
         if: runner.os == 'Linux'
         run: |
           python build_installer.py --archive
+          rm -rf build/AppDir
+          mkdir -p build/AppDir/usr/bin
+          cp dist/StepGuideStudio build/AppDir/usr/bin/StepGuideStudio
+          chmod 755 build/AppDir/usr/bin/StepGuideStudio
+          cat << 'EOF' > build/AppDir/AppRun
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/StepGuideStudio" "$@"
+          EOF
+          chmod 755 build/AppDir/AppRun
+          cat << 'EOF' > build/AppDir/StepGuideStudio.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=StepGuide Studio
+          Comment=Capture clicks and screenshots into step-by-step guides and videos
+          Exec=StepGuideStudio
+          Icon=StepGuideStudio
+          Categories=Office;Utility;
+          Terminal=false
+          EOF
+          cp assets/logo.png build/AppDir/StepGuideStudio.png
+          ln -sf StepGuideStudio.png build/AppDir/.DirIcon
+          curl -fSL -o build/appimagetool-x86_64.AppImage "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x build/appimagetool-x86_64.AppImage
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./build/appimagetool-x86_64.AppImage build/AppDir dist/StepGuideStudio-linux-x86_64.AppImage
+          chmod +x dist/StepGuideStudio-linux-x86_64.AppImage
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -99,7 +137,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
 
     steps:
       - name: Compute release tag
