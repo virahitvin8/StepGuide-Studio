@@ -98,6 +98,7 @@ def package_artifact(target: Path) -> Path:
                     "Terminal=false",
                     "Categories=Office;Utility;Documentation;",
                     "StartupNotify=true",
+                    "StartupWMClass=StepGuideStudio",
                     "",
                 ]
             ),

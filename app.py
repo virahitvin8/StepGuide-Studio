@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -121,6 +122,111 @@ def _apply_window_icon(win: tk.Misc, icon_photo: Optional[ImageTk.PhotoImage]) -
                 win.iconbitmap(ico)
             except tk.TclError:
                 pass
+
+
+_HICOLOR_ICON_SIZES = (256, 128, 64, 48, 32)
+# Must match install.sh / the AppImage .desktop so the menu only ever holds one entry.
+_LINUX_ICON_NAME = "stepguide-studio"
+
+
+def _write_bytes_if_changed(path: str, payload: bytes) -> bool:
+    """Write payload to path only when the bytes differ; return True when written."""
+    try:
+        with open(path, "rb") as fh:
+            if fh.read() == payload:
+                return False
+    except OSError:
+        pass
+    with open(path, "wb") as fh:
+        fh.write(payload)
+    return True
+
+
+def install_linux_desktop_icons() -> None:
+    """Register a Linux .desktop entry plus hicolor icons so launchers show the real logo.
+
+    A bare PyInstaller binary has no desktop entry, so Linux docks (GNOME, COSMIC, KDE)
+    have nothing to resolve the window to and fall back to a generic placeholder icon.
+    Writing the entry into the user's XDG data dir makes the taskbar, Alt-Tab switcher and
+    app grid pick up assets/logo.png. StartupWMClass is set to StepGuideStudio to match
+    the WM_CLASS set in main(), and the Exec path is rewritten on every launch so moving
+    the tarball binary keeps the launcher working.
+    """
+    if sys.platform != "linux" or not getattr(sys, "frozen", False):
+        return
+    if os.environ.get("APPDIR"):
+        return  # AppImage ships its own entry; its mount path changes on every run.
+
+    exec_path = os.path.abspath(sys.executable)
+    if exec_path.startswith(("/tmp/", "/var/tmp/")):
+        return  # Onefile temp extraction path would produce a dead launcher.
+
+    data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(
+        os.path.expanduser("~"), ".local", "share"
+    )
+    apps_dir = os.path.join(data_home, "applications")
+    icon_root = os.path.join(data_home, "icons", "hicolor")
+
+    entry = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Version=1.0\n"
+        "Name=StepGuide Studio\n"
+        "GenericName=Desktop Step-by-Step Guide Recorder\n"
+        "Comment=Capture clicks and screenshots into annotated PDF, DOCX, HTML, and MP4 guides\n"
+        f'Exec="{exec_path}"\n'
+        f"Icon={_LINUX_ICON_NAME}\n"
+        "Terminal=false\n"
+        "StartupNotify=true\n"
+        "StartupWMClass=StepGuideStudio\n"
+        "Categories=Office;Utility;Documentation;\n"
+        "Keywords=guide;tutorial;walkthrough;sop;screenshot;\n"
+    )
+    try:
+        os.makedirs(apps_dir, exist_ok=True)
+        _write_bytes_if_changed(
+            os.path.join(apps_dir, f"{_LINUX_ICON_NAME}.desktop"), entry.encode("utf-8")
+        )
+    except OSError:
+        pass
+
+    logo_png = _asset_path("logo.png")
+    if os.path.exists(logo_png):
+        try:
+            with Image.open(logo_png) as src:
+                base = src.convert("RGBA")
+                for size in _HICOLOR_ICON_SIZES:
+                    icon_dir = os.path.join(icon_root, f"{size}x{size}", "apps")
+                    os.makedirs(icon_dir, exist_ok=True)
+                    buf = io.BytesIO()
+                    base.resize((size, size), Image.Resampling.LANCZOS).save(buf, format="PNG")
+                    _write_bytes_if_changed(
+                        os.path.join(icon_dir, f"{_LINUX_ICON_NAME}.png"), buf.getvalue()
+                    )
+        except Exception:
+            pass
+
+    logo_svg = _asset_path("logo.svg")
+    if os.path.exists(logo_svg):
+        try:
+            icon_dir = os.path.join(icon_root, "scalable", "apps")
+            os.makedirs(icon_dir, exist_ok=True)
+            with open(logo_svg, "rb") as fh:
+                _write_bytes_if_changed(
+                    os.path.join(icon_dir, f"{_LINUX_ICON_NAME}.svg"), fh.read()
+                )
+        except OSError:
+            pass
+
+    # Refresh the caches when the tools exist; both are optional and quiet failures are fine.
+    for cmd in (
+        ["gtk-update-icon-cache", "-q", "-t", "-f", icon_root],
+        ["update-desktop-database", "-q", apps_dir],
+    ):
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        except Exception:
+            pass
 
 
 def _open_file_cross_platform(path: str) -> None:
@@ -2814,7 +2920,9 @@ class StepGuideApp:
 
 
 def main() -> None:
-    root = tk.Tk()
+    # className sets WM_CLASS on Linux so the .desktop entry (StartupWMClass) matches.
+    root = tk.Tk(className="StepGuideStudio")
+    install_linux_desktop_icons()
     StepGuideApp(root)
     root.mainloop()
 

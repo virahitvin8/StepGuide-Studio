@@ -119,6 +119,7 @@ jobs:
           Icon=StepGuideStudio
           Categories=Office;Utility;
           Terminal=false
+          StartupWMClass=StepGuideStudio
           EOF
           cp assets/logo.png build/AppDir/StepGuideStudio.png
           ln -sf StepGuideStudio.png build/AppDir/.DirIcon
