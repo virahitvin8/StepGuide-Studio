@@ -1,0 +1,101 @@
+name: Build & Release StepGuide Studio
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact_name: StepGuideStudio-windows
+            asset_glob: dist/StepGuideStudio.exe
+          - os: macos-latest
+            artifact_name: StepGuideStudio-macos
+            asset_glob: dist/StepGuideStudio-macos.zip
+          - os: ubuntu-latest
+            artifact_name: StepGuideStudio-linux
+            asset_glob: dist/StepGuideStudio-linux-*.tar.gz
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk x11-utils scrot
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify imports
+        run: |
+          python -c "import capture, platform_hooks, exporter, app; print('Imports OK')"
+
+      - name: Build Windows executable
+        if: runner.os == 'Windows'
+        run: |
+          python build_installer.py
+
+      - name: Build macOS .app bundle
+        if: runner.os == 'macOS'
+        run: |
+          python build_installer.py
+          ditto -c -k --sequesterRsrc --keepParent "dist/StepGuide Studio.app" "dist/StepGuideStudio-macos.zip"
+
+      - name: Build Linux standalone binary
+        if: runner.os == 'Linux'
+        run: |
+          python build_installer.py --archive
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.asset_glob }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

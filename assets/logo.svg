@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="lensGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="badgeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EF4444"/>
+      <stop offset="100%" stop-color="#DC2626"/>
+    </linearGradient>
+  </defs>
+
+  <!-- App Icon Rounded Background -->
+  <rect x="12" y="12" width="232" height="232" rx="52" fill="url(#bgGrad)" stroke="#334155" stroke-width="4"/>
+
+  <!-- Subtle Document/Step Frame Inside -->
+  <rect x="44" y="64" width="144" height="128" rx="18" fill="#1E293B" stroke="#475569" stroke-width="3"/>
+
+  <!-- Camera Body -->
+  <path d="M56 102 C56 91 65 82 76 82 L90 82 L98 68 C100 64 105 62 110 62 L134 62 C139 62 144 64 146 68 L154 82 L168 82 C179 82 188 91 188 102 L188 164 C188 175 179 184 168 184 L76 184 C65 184 56 175 56 164 Z" fill="#F8FAFC"/>
+
+  <!-- Camera Lens Outer Ring -->
+  <circle cx="122" cy="132" r="36" fill="#0F172A"/>
+  <circle cx="122" cy="132" r="28" fill="url(#lensGrad)"/>
+  <circle cx="122" cy="132" r="14" fill="#1E3A8A"/>
+  <!-- Lens Specular Highlight -->
+  <circle cx="112" cy="121" r="6" fill="#FFFFFF" opacity="0.85"/>
+
+  <!-- Step Indicator Bars on Left/Bottom -->
+  <rect x="68" y="96" width="14" height="7" rx="3.5" fill="#94A3B8"/>
+
+  <!-- Red Step Number Badge (Top Right) -->
+  <circle cx="192" cy="64" r="38" fill="#0F172A"/>
+  <circle cx="192" cy="64" r="32" fill="url(#badgeGrad)" stroke="#FFFFFF" stroke-width="4"/>
+  <text x="192" y="76" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="36" font-weight="bold" fill="#FFFFFF">1</text>
+</svg>

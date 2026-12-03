@@ -1,0 +1,32 @@
+# Runtime user data & generated outputs
+projects/
+exports/
+
+# PyInstaller & build artifacts
+build/
+dist/
+*.toc
+*.pkg
+*.exe
+*.app/
+*.dmg
+*.zip
+*.tar.gz
+
+# Python bytecode & environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+.venv/
+venv/
+env/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.vscode/
+.idea/

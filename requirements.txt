@@ -1,0 +1,7 @@
+pynput>=1.7.6
+mss>=9.0.0
+Pillow>=10.0.0
+python-docx>=1.1.0
+python-pptx>=0.6.23
+fpdf2>=2.7.0
+pyinstaller>=6.0.0

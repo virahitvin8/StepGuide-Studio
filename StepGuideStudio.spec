@@ -1,0 +1,143 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller spec for StepGuide Studio (Windows .exe, macOS .app, Linux binary)."""
+
+import os
+import sys
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+SPEC_DIR = os.path.abspath(SPECPATH)
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+
+datas = []
+for rel_path, dest_dir in [
+    (os.path.join("assets", "logo.png"), "assets"),
+    (os.path.join("assets", "logo.ico"), "assets"),
+    (os.path.join("assets", "logo.svg"), "assets"),
+]:
+    abs_path = os.path.join(SPEC_DIR, rel_path)
+    if os.path.exists(abs_path):
+        datas.append((abs_path, dest_dir))
+
+# Include python-docx / python-pptx default XML template packages
+datas += collect_data_files("docx")
+datas += collect_data_files("pptx")
+
+hiddenimports = [
+    "app",
+    "capture",
+    "platform_hooks",
+    "exporter",
+    "PIL",
+    "PIL.Image",
+    "PIL.ImageTk",
+    "PIL.ImageDraw",
+    "PIL.ImageFont",
+    "PIL.ImageFilter",
+    "tkinter",
+    "tkinter.ttk",
+    "tkinter.filedialog",
+    "tkinter.messagebox",
+    "tkinter.simpledialog",
+    "docx",
+    "pptx",
+    "fpdf",
+    "mss",
+    "pynput",
+]
+hiddenimports += collect_submodules("pynput")
+hiddenimports += collect_submodules("mss")
+hiddenimports += collect_submodules("fpdf")
+
+if IS_WIN:
+    hiddenimports += ["pynput.keyboard._win32", "pynput.mouse._win32"]
+elif IS_MAC:
+    hiddenimports += ["pynput.keyboard._darwin", "pynput.mouse._darwin"]
+else:
+    hiddenimports += ["pynput.keyboard._xorg", "pynput.mouse._xorg"]
+
+a = Analysis(
+    [os.path.join(SPEC_DIR, "app.py")],
+    pathex=[SPEC_DIR],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[],
+    noarchive=False,
+    optimize=0,
+)
+
+pyz = PYZ(a.pure)
+
+ico_path = os.path.join(SPEC_DIR, "assets", "logo.ico")
+png_path = os.path.join(SPEC_DIR, "assets", "logo.png")
+win_icon = ico_path if (IS_WIN and os.path.exists(ico_path)) else None
+mac_icon = png_path if (IS_MAC and os.path.exists(png_path)) else None
+
+if IS_MAC:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name="StepGuideStudio",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=False,
+        disable_windowed_traceback=False,
+        argv_emulation=False,
+        target_arch=None,
+        codesign_identity=None,
+        entitlements_file=None,
+    )
+    coll = COLLECT(
+        exe,
+        a.binaries,
+        a.datas,
+        strip=False,
+        upx=False,
+        upx_exclude=[],
+        name="StepGuideStudio",
+    )
+    app = BUNDLE(
+        coll,
+        name="StepGuide Studio.app",
+        icon=mac_icon,
+        bundle_identifier="io.stepguidestudio.app",
+        version="1.0.0",
+        info_plist={
+            "CFBundleDisplayName": "StepGuide Studio",
+            "CFBundleShortVersionString": "1.0.0",
+            "NSHighResolutionCapable": True,
+            "NSScreenCaptureUsageDescription": (
+                "StepGuide Studio captures screenshots of your workflow to build step-by-step guides."
+            ),
+        },
+    )
+else:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.datas,
+        [],
+        name="StepGuideStudio",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        upx_exclude=[],
+        runtime_tmpdir=None,
+        console=False,
+        disable_windowed_traceback=False,
+        argv_emulation=False,
+        target_arch=None,
+        codesign_identity=None,
+        entitlements_file=None,
+        icon=win_icon,
+    )
