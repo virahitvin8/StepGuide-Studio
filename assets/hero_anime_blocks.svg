@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="StepGuide Studio Anime Block Banner">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090D1E"/>
+      <stop offset="50%" stop-color="#151238"/>
+      <stop offset="100%" stop-color="#0B192E"/>
+    </linearGradient>
+    <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#FDE68A"/>
+    </linearGradient>
+    <linearGradient id="neonCyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="neonPink" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F43F5E"/>
+      <stop offset="100%" stop-color="#9333EA"/>
+    </linearGradient>
+    <linearGradient id="neonGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FACC15"/>
+      <stop offset="100%" stop-color="#F97316"/>
+    </linearGradient>
+    <linearGradient id="badgeRed" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EF4444"/>
+      <stop offset="100%" stop-color="#B91C1C"/>
+    </linearGradient>
+    <pattern id="blockGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#38BDF8" stroke-opacity="0.11" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <!-- Background & Cyber Block Grid -->
+  <rect width="1200" height="340" rx="18" fill="url(#bgGrad)"/>
+  <rect width="1200" height="340" rx="18" fill="url(#blockGrid)"/>
+
+  <!-- Anime Speed Lines -->
+  <g stroke="#38BDF8" stroke-opacity="0.22" stroke-width="2">
+    <line x1="0" y1="54" x2="290" y2="54"/>
+    <line x1="35" y1="78" x2="210" y2="78" stroke="#F43F5E" stroke-opacity="0.35"/>
+    <line x1="910" y1="275" x2="1200" y2="275"/>
+    <line x1="960" y1="296" x2="1175" y2="296" stroke="#FACC15" stroke-opacity="0.35"/>
+  </g>
+
+  <!-- Outer Crisp Block Frame -->
+  <rect x="10" y="10" width="1180" height="320" rx="14" fill="none" stroke="#334155" stroke-width="3"/>
+  <rect x="16" y="16" width="1168" height="308" rx="10" fill="none" stroke="#38BDF8" stroke-opacity="0.25" stroke-width="1.5"/>
+
+  <!-- Left Floating Roblox/Voxel Blocks -->
+  <g>
+    <animateTransform attributeName="transform" type="translate" values="0,0; 0,-10; 0,0" dur="3.4s" repeatCount="indefinite"/>
+    <!-- Cyan Block -->
+    <rect x="52" y="102" width="54" height="54" rx="6" fill="url(#neonCyan)" stroke="#0F172A" stroke-width="4"/>
+    <rect x="60" y="110" width="38" height="12" rx="3" fill="#BAE6FD" fill-opacity="0.5"/>
+    <!-- Stud -->
+    <rect x="67" y="92" width="24" height="10" rx="3" fill="#38BDF8" stroke="#0F172A" stroke-width="3"/>
+  </g>
+
+  <g>
+    <animateTransform attributeName="transform" type="translate" values="0,0; 0,9; 0,0" dur="2.9s" repeatCount="indefinite"/>
+    <!-- Gold Block -->
+    <rect x="122" y="180" width="48" height="48" rx="6" fill="url(#neonGold)" stroke="#0F172A" stroke-width="4"/>
+    <rect x="129" y="187" width="34" height="10" rx="3" fill="#FEF08A" fill-opacity="0.55"/>
+    <rect x="135" y="171" width="22" height="9" rx="3" fill="#FACC15" stroke="#0F172A" stroke-width="3"/>
+  </g>
+
+  <g>
+    <animateTransform attributeName="transform" type="translate" values="0,0; 0,-7; 0,0" dur="4.1s" repeatCount="indefinite"/>
+    <!-- Pink/Purple Block -->
+    <rect x="74" y="218" width="36" height="36" rx="5" fill="url(#neonPink)" stroke="#0F172A" stroke-width="3.5"/>
+  </g>
+
+  <!-- Right Floating Quest Step Blocks (1, 2, 3) -->
+  <g>
+    <animateTransform attributeName="transform" type="translate" values="0,0; 0,-9; 0,0" dur="3.0s" repeatCount="indefinite"/>
+    <rect x="1028" y="64" width="66" height="66" rx="10" fill="url(#badgeRed)" stroke="#0F172A" stroke-width="4"/>
+    <rect x="1044" y="54" width="34" height="10" rx="3" fill="#F87171" stroke="#0F172A" stroke-width="3"/>
+    <text x="1061" y="109" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-size="34" font-weight="900" fill="#FFFFFF">1</text>
+  </g>
+
+  <g>
+    <animateTransform attributeName="transform" type="translate" values="0,0; 0,10; 0,0" dur="3.6s" repeatCount="indefinite"/>
+    <rect x="1090" y="148" width="62" height="62" rx="10" fill="url(#neonCyan)" stroke="#0F172A" stroke-width="4"/>
+    <rect x="1105" y="138" width="32" height="10" rx="3" fill="#7DD3FC" stroke="#0F172A" stroke-width="3"/>
+    <text x="1121" y="191" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-size="32" font-weight="900" fill="#FFFFFF">2</text>
+  </g>
+
+  <g>
+    <animateTransform attributeName="transform" type="translate" values="0,0; 0,-8; 0,0" dur="2.7s" repeatCount="indefinite"/>
+    <rect x="1014" y="214" width="58" height="58" rx="10" fill="url(#neonGold)" stroke="#0F172A" stroke-width="4"/>
+    <rect x="1029" y="205" width="28" height="9" rx="3" fill="#FDE047" stroke="#0F172A" stroke-width="3"/>
+    <text x="1043" y="255" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-size="30" font-weight="900" fill="#0F172A">3</text>
+  </g>
+
+  <!-- Center Blocky Camera + Guide Emblem -->
+  <g transform="translate(230, 84)">
+    <rect x="0" y="16" width="110" height="84" rx="14" fill="#1E293B" stroke="#38BDF8" stroke-width="4"/>
+    <rect x="28" y="4" width="54" height="14" rx="5" fill="#EF4444" stroke="#0F172A" stroke-width="3"/>
+    <circle cx="55" cy="58" r="26" fill="#0F172A" stroke="#38BDF8" stroke-width="4"/>
+    <circle cx="55" cy="58" r="14" fill="#EF4444">
+      <animate attributeName="r" values="13;16;13" dur="1.8s" repeatCount="indefinite"/>
+    </circle>
+    <circle cx="88" cy="34" r="6" fill="#22C55E">
+      <animate attributeName="opacity" values="1;0.25;1" dur="1.2s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+
+  <!-- Main Blocky Title -->
+  <g transform="translate(366, 0)">
+    <!-- Hard Roblox-style drop shadow -->
+    <text x="4" y="142" font-family="Arial Black, Impact, Segoe UI, sans-serif" font-size="64" font-weight="900" letter-spacing="2" fill="#020617">STEPGUIDE STUDIO</text>
+    <text x="0" y="138" font-family="Arial Black, Impact, Segoe UI, sans-serif" font-size="64" font-weight="900" letter-spacing="2" fill="url(#titleGrad)" stroke="#0F172A" stroke-width="2">STEPGUIDE STUDIO</text>
+
+    <!-- Tagline Pill -->
+    <rect x="2" y="162" width="545" height="38" rx="8" fill="#1E293B" stroke="#38BDF8" stroke-width="2.5"/>
+    <text x="274" y="187" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" letter-spacing="2.5" fill="#E0F2FE">RECORD CLICKS • ANNOTATE INSTANTLY • EXPORT ANYWHERE</text>
+  </g>
+
+  <!-- Animated Bottom Block Equalizer / Loader Bar -->
+  <g transform="translate(368, 228)">
+    <rect x="0" y="0" width="38" height="22" rx="4" fill="#EF4444" stroke="#0F172A" stroke-width="2.5">
+      <animate attributeName="y" values="0;-8;0" dur="1.2s" begin="0.0s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="48" y="0" width="38" height="22" rx="4" fill="#F97316" stroke="#0F172A" stroke-width="2.5">
+      <animate attributeName="y" values="0;-8;0" dur="1.2s" begin="0.15s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="96" y="0" width="38" height="22" rx="4" fill="#FACC15" stroke="#0F172A" stroke-width="2.5">
+      <animate attributeName="y" values="0;-8;0" dur="1.2s" begin="0.30s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="144" y="0" width="38" height="22" rx="4" fill="#22C55E" stroke="#0F172A" stroke-width="2.5">
+      <animate attributeName="y" values="0;-8;0" dur="1.2s" begin="0.45s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="192" y="0" width="38" height="22" rx="4" fill="#38BDF8" stroke="#0F172A" stroke-width="2.5">
+      <animate attributeName="y" values="0;-8;0" dur="1.2s" begin="0.60s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="240" y="0" width="38" height="22" rx="4" fill="#8B5CF6" stroke="#0F172A" stroke-width="2.5">
+      <animate attributeName="y" values="0;-8;0" dur="1.2s" begin="0.75s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="288" y="0" width="38" height="22" rx="4" fill="#EC4899" stroke="#0F172A" stroke-width="2.5">
+      <animate attributeName="y" values="0;-8;0" dur="1.2s" begin="0.90s" repeatCount="indefinite"/>
+    </rect>
+    <text x="348" y="17" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#94A3B8">PDF  •  WORD  •  MP4  •  HTML  •  PPTX</text>
+  </g>
+</svg>

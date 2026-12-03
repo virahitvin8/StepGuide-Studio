@@ -1,157 +1,56 @@
 <div align="center">
 
-<img src="assets/logo.png" alt="StepGuide Studio Logo" width="112" height="112" />
+<img src="assets/hero_anime_blocks.svg" alt="StepGuide Studio — Anime Blocky Banner" width="100%" />
 
-# StepGuide Studio
+<br/>
 
-**Cross-platform desktop step-by-step guide recorder, visual annotation studio, and Screen-Studio-style walkthrough video editor.**
-
-[![Build & Release](https://github.com/virahitvin8/StepGuide-Studio/actions/workflows/release.yml/badge.svg)](https://github.com/virahitvin8/StepGuide-Studio/actions/workflows/release.yml)
-[![Latest Release](https://img.shields.io/github/v/release/virahitvin8/StepGuide-Studio?label=release&color=ef4444)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)
-[![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0f172a)](#downloads)
-[![Python](https://img.shields.io/badge/python-3.10%2B-2563eb)](#quick-start-from-source)
-
-[Download Latest Release](https://github.com/virahitvin8/StepGuide-Studio/releases/latest) · [Web Showcase (`docs/index.html`)](docs/index.html) · [Watch Full Demo Video (`MP4`)](assets/demo_glimpse.mp4) · [Contributing](CONTRIBUTING.md)
+[![Build & Release](https://img.shields.io/github/actions/workflow/status/virahitvin8/StepGuide-Studio/release.yml?style=for-the-badge&logo=githubactions&logoColor=white&label=BUILD%20STATUS&color=22C55E)](https://github.com/virahitvin8/StepGuide-Studio/actions/workflows/release.yml)
+[![Latest Release](https://img.shields.io/github/v/release/virahitvin8/StepGuide-Studio?style=for-the-badge&label=LATEST%20RELEASE&color=EF4444)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)
+[![Windows](https://img.shields.io/badge/DOWNLOAD-WINDOWS%20(.EXE)-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)
+[![macOS](https://img.shields.io/badge/DOWNLOAD-MACOS%20(.APP)-0F172A?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)
+[![Linux](https://img.shields.io/badge/DOWNLOAD-LINUX-F97316?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)
 
 </div>
 
----
+<img src="assets/block_divider.svg" alt="" width="100%" />
 
-## Glimpse in Action
+## Why StepGuide Studio Was Built
+
+Showing someone how to complete a task on a computer usually means taking dozens of messy screenshots, pasting them into a document one by one, drawing red arrows by hand, and starting over whenever a step changes.
+
+**StepGuide Studio** was built so **anyone** can simply perform a task once—whether in a browser, office app, or any desktop program—and instantly turn those clicks into a clean, step-by-step **Word document (`.docx`)**, **PDF**, **interactive guide**, or **zoomed walkthrough video (`.mp4`)** with zero manual formatting.
+
+<img src="assets/block_divider.svg" alt="" width="100%" />
+
+## Demo Video
+
+> Watch the 29-second beginner walkthrough showing all 5 steps from start to finish:
 
 <div align="center">
 
-![StepGuide Studio Demo Glimpse](assets/demo_glimpse.gif)
+![StepGuide Studio 5-Step Walkthrough](assets/demo_glimpse.gif)
 
-*Capture clicks & lock onto target windows → Annotate immediately (`QuickAnnotateDialog`) → Customize speed (`0.5x`–`3.5x`) & smooth zoom (`VideoEditorDialog`) → Export standalone Word (`.docx`), PDF (`.pdf`), MP4, PPTX, HTML, or Markdown.*
+[![Watch Full HD MP4](https://img.shields.io/badge/WATCH%20FULL%20HD%20VIDEO-DEMO__GLIMPSE.MP4-EF4444?style=for-the-badge&logo=youtube&logoColor=white)](assets/demo_glimpse.mp4)
+[![Download Latest App](https://img.shields.io/badge/GET%20STEPGUIDE%20STUDIO-FREE%20DOWNLOAD-38BDF8?style=for-the-badge&logo=rocket&logoColor=0F172A)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)
 
 </div>
 
----
+<img src="assets/block_divider.svg" alt="" width="100%" />
 
-## Downloads
+## How to Use
 
-Pre-built standalone executables (with bundled `ffmpeg` and zero external runtime dependencies) are published automatically on every release:
+| Block | Step | What You Do |
+| :---: | :--- | :--- |
+| `01` | **Lock Window & Settings** | Open **StepGuide Studio**, pick your target app under **Lock to Window** (so switching tabs never records extra clicks), and keep **Record Every Click**, **Annotate Immediately**, and **Record Video** turned on. |
+| `02` | **Click & Record Automatically** | Click **Start Recording** and use your app normally. Every click captures a step automatically—or press **`F8`** for a clean full-screen snap, **`F9`** for a snap with a cursor ring, and **`F10`** to pause or resume. |
+| `03` | **Annotate Right Away** | Right after each capture, the **Quick Annotate** popup appears. Draw a **Numbered Box**, **Red Arrow**, **Callout**, or **Blur**, add a quick title, and click **Keep & Continue** (or **Save Step As...**). |
+| `04` | **Adjust Video Speed & Zoom** | Click **Finish & Edit**, then open the **Video Editor** (or accept the video prompt after saving). Pick any speed from **`0.5x` to `3.5x`**, click anywhere on the preview to set the **Zoom** target, and export your **`.mp4`** or **`.gif`**. |
+| `05` | **Save Word, PDF & More** | Click **Save Word (`.docx`)** or **Save PDF (`.pdf`)** in the top bar to save a polished, ready-to-share guide anywhere—or click **Export All** for PDF, Word, PowerPoint, HTML, and Markdown together. |
 
-| Platform | Package | Notes |
-| --- | --- | --- |
-| **Windows (x64)** | [`StepGuideStudio-windows-x86_64.exe`](https://github.com/virahitvin8/StepGuide-Studio/releases/latest) | Standalone `.exe` — double-click to launch |
-| **macOS (Apple Silicon / Intel)** | [`StepGuideStudio-macos.zip`](https://github.com/virahitvin8/StepGuide-Studio/releases/latest) | Unzip `StepGuide Studio.app` and grant Screen Recording + Accessibility permissions |
-| **Linux (x86_64)** | [`StepGuideStudio-linux-x86_64.tar.gz`](https://github.com/virahitvin8/StepGuide-Studio/releases/latest) | Extract and run `./StepGuideStudio` |
+<div align="center">
 
----
+<br/>
 
-## Key Features
+**[Download for Windows (.exe)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)** · **[Download for macOS (.zip)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)** · **[Download for Linux (.tar.gz)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)**
 
-### 1. Universal Capture & Target Window Lock
-- **Record Every Click (Live Toggle)**: Automatically capture screenshots, cursor rings, active app names, and window titles on every click—or toggle click-capture off to trigger snaps manually.
-- **Lock to Window / Tab**: Select any open window (or use **Lock Current**) so switching tabs or clicking outside your target never captures unintended steps.
-- **Background Screen Video Recording**: Toggle **Record Video** ON to simultaneously record smooth screen frames in the background alongside your step markers, complete with animated pulsing block indicators in the Floating Mini Bar.
-- **Global Hotkeys**:
-  - `F8` — Clean full-screen snap (no cursor marker, no overlay)
-  - `F9` — Snap with cursor marker
-  - `F10` — Pause / Resume recording
-
-### 2. Immediate Capture & Annotate (`QuickAnnotateDialog`)
-- When **Annotate Immediately on Capture** is enabled (default ON), a focused modal opens right after each captured step with:
-  - Interactive canvas supporting **Numbered Box**, **Box**, **Red Arrow**, **Number Badge**, **Callout Text**, **Blur / Redact**, **Crop**, and **Undo**.
-  - **Step Title**, **Navigation Path**, and **Description** fields.
-  - **Keep & Continue**, **Save Step As (PDF / Word / Image)...**, or **Discard**.
-
-### 3. Screen-Studio-Style Video Editor (`VideoEditorDialog`)
-- Launch via **Video Editor** in the topbar—or right from the post-save prompt after saving a Word/PDF guide.
-- **Per-Segment Speed Ramping**: `0.5x`, `1x`, `1.5x`, `2x`, `2.5x`, `3x`, `3.5x` (or apply to all segments at once).
-- **Smooth Cubic Ease-In-Out Zoom (`1.0x`–`2.5x`)**: Click anywhere on the live preview canvas to set the zoom focus target `(cx, cy)`.
-- **Burned-In Step Overlays**: Toggle step annotations and lower-third step title banners, then export crisp **H.264 `.mp4`** or **`.gif`** using the bundled `imageio-ffmpeg` binary.
-
-### 4. One-Click Word, PDF & Animated Block HTML Exports
-- **Direct `Save Word (.docx)` & `Save PDF (.pdf)`**: Save standalone `.docx` or `.pdf` files anywhere with a single click—zero extra sidecar clutter.
-- **Pure-Python PDF Engine (`fpdf2`) + LibreOffice**: Uses LibreOffice when available for maximum fidelity and falls back automatically to a built-in pure-Python PDF generator so crisp grey-card PDFs work everywhere without LibreOffice installed.
-- **`Export All...`**: Generate **PDF**, **DOCX**, **PPTX**, **Markdown**, and an **Animated Block HTML Walkthrough** (`0.5x`–`3.5x` interactive player, step progress blocks, and keyboard navigation) in one click.
-- **Themes**: **Grey Background** (default) and **Clean White**.
-
-### 5. Built-In Self-Updater
-- Checks GitHub Releases (`virahitvin8/StepGuide-Studio`) automatically on launch (toggleable via **Auto-update on launch** or manually via **Check Updates**), downloads the matching OS release asset, and swaps & relaunches cleanly.
-
----
-
-## Quick Start (From Source)
-
-### Prerequisites
-
-- **Python 3.10+** with `tkinter`
-  - **Ubuntu / Debian**: `sudo apt-get install python3-tk x11-utils scrot`
-  - **macOS**: Grant **Screen Recording** and **Accessibility** permissions in *System Settings → Privacy & Security*.
-  - **Windows**: Works out of the box with standard Python.
-
-### Install & Run
-
-```bash
-git clone https://github.com/virahitvin8/StepGuide-Studio.git
-cd StepGuide-Studio
-pip install -r requirements.txt
-python app.py
-```
-
-On Linux, you can also run:
-
-```bash
-./launch.sh
-```
-
----
-
-## Building Standalone Executables
-
-Build a self-contained binary for your current OS using `StepGuideStudio.spec` and `build_installer.py`:
-
-```bash
-# Build standalone executable
-python build_installer.py
-
-# Build and package a distributable .zip / .tar.gz archive in dist/
-python build_installer.py --archive
-```
-
----
-
-## Automated Releases (CI/CD)
-
-Every push to `main`, `workflow_dispatch`, or `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml):
-1. Injects the release version into `version.py`.
-2. Verifies syntax and headless imports across **Ubuntu**, **macOS**, and **Windows**.
-3. Builds `StepGuideStudio-windows-x86_64.exe`, `StepGuideStudio-macos.zip`, and `StepGuideStudio-linux-x86_64.tar.gz`.
-4. Publishes all assets to [GitHub Releases](https://github.com/virahitvin8/StepGuide-Studio/releases/latest).
-
----
-
-## Project Structure
-
-```text
-StepGuideRecorder/
-├── app.py                  # StepGuide Studio GUI, Floating Mini Bar, QuickAnnotateDialog & VideoEditorDialog
-├── capture.py              # Global click/hotkey listener & Pillow annotation renderer
-├── platform_hooks.py       # Cross-platform active window, window list & screen capture hooks
-├── video_engine.py         # Background screen video recorder & ffmpeg speed/zoom/annotation renderer
-├── exporter.py             # PDF (LibreOffice + pure-Python fallback), DOCX, PPTX, animated HTML & MD exporters
-├── version.py              # Application version & GitHub repository metadata
-├── updater.py              # GitHub Releases self-updater & platform binary swapper
-├── docs/
-│   └── index.html          # Animated block-style web showcase
-├── assets/
-│   ├── logo.svg / .png / .ico
-│   └── demo_glimpse.gif / .mp4
-├── StepGuideStudio.spec    # Cross-platform PyInstaller specification
-├── build_installer.py      # Standalone binary & release archive builder
-├── launch.sh               # Linux launcher script
-├── requirements.txt        # Python dependencies
-├── CONTRIBUTING.md         # Contributor guide
-└── .github/workflows/
-    └── release.yml         # Multi-OS CI/CD build & release pipeline
-```
-
----
-
-## Contributing
-
-Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and guidelines.
+</div>
