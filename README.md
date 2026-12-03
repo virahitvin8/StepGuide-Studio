@@ -9,15 +9,17 @@
 - **Universal Desktop & Browser Capture**
   - **Record Every Click (Toggleable ON/OFF)**: Automatically captures screenshots, cursor markers, active app names, and window titles on mouse clicks, or toggle click-capture off to capture manually.
   - **Lock to Window / Tab**: Lock recording to a specific application or window so switching tabs or clicking outside your target never records accidental steps.
-  - **Annotate Immediately on Capture (QuickAnnotateDialog)**: Optionally open a focused annotation popup right after each captured step to add numbered boxes, arrows, callouts, blurs, crops, titles, and navigation paths—or save the individual step image directly.
+  - **Annotate Immediately on Capture (QuickAnnotateDialog)**: Optionally open a focused annotation popup right after each captured step to add numbered boxes, arrows, callouts, blurs, crops, titles, and navigation paths—or save that individual step directly as **PDF, Word (`.docx`), PNG, JPEG, or WebP**.
   - **Clean Hotkeys**:
     - `F8` — Clean full-screen snap (no cursor marker, no overlay)
     - `F9` — Snap with cursor marker
     - `F10` — Pause / Resume recording
 - **Built-in Visual Annotation Editor**
   - 8 annotation tools: **Numbered Box**, **Box**, **Red Arrow**, **Number Badge**, **Callout Text**, **Blur / Redact**, **Crop**, and **Undo**.
-  - Import existing screenshots, capture delayed Clean Snaps (3s), reorder steps, edit titles/navigation paths/descriptions, and save individual annotated step images anywhere.
-- **Polished Multi-Format Exports (Zero External Dependencies Required)**
+  - Import existing screenshots, capture delayed Clean Snaps (3s), reorder steps, edit titles/navigation paths/descriptions, and save individual annotated steps as **PDF, Word (`.docx`), or image**.
+- **One-Click Word / PDF Saving & Multi-Format Exports (Zero External Dependencies Required)**
+  - **Direct `Save Word (.docx)` & `Save PDF (.pdf)`**: Save standalone `.docx` or `.pdf` files anywhere with a single click—no extra sidecar files.
+  - **`Export All...`**: Generate a complete bundle of **PDF, DOCX, PPTX, HTML, and Markdown** together.
   - **PDF**: Uses LibreOffice when available for maximum fidelity, and includes a built-in **pure-Python PDF engine** (`fpdf2`) so crisp grey-card PDFs with red step badges, navigation paths, notes, and framed screenshots work out of the box on every OS.
   - **DOCX** (`python-docx`): Editable Word documents with styled step cards and embedded screenshots.
   - **PPTX** (`python-pptx`): Presentation slide decks with one step per slide.

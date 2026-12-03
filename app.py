@@ -85,23 +85,60 @@ def _open_file_cross_platform(path: str) -> None:
         subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def _save_step_image_dialog(step: dict, step_num: int, parent: tk.Misc) -> Optional[str]:
-    """Prompt for a destination path and save the step's rendered annotated image."""
+def _export_single_step_to_path(
+    step: dict,
+    step_num: int,
+    out_path: str,
+    project_meta: Optional[dict] = None,
+) -> str:
+    """Export a single annotated step to PDF, DOCX, or an image file based on extension."""
+    raw_path = step.get("raw_path", "")
+    if not raw_path or not os.path.exists(raw_path):
+        raise FileNotFoundError("This step does not have an image to save.")
+
+    ext = os.path.splitext(out_path)[1].lower()
+    if ext in (".pdf", ".docx"):
+        meta = dict(project_meta or {})
+        meta["title"] = step.get("title") or meta.get("title") or f"Step {step_num}"
+        single_project = {"meta": meta, "steps": [step]}
+        if ext == ".pdf":
+            return export_pdf(single_project, out_path)
+        return export_docx(single_project, out_path)
+
+    rendered = render_annotated_image(raw_path, step.get("annotations", []), crop=step.get("crop"))
+    if ext in (".jpg", ".jpeg"):
+        rendered.convert("RGB").save(out_path, format="JPEG", quality=95)
+    elif ext == ".webp":
+        rendered.save(out_path, format="WEBP", quality=95)
+    else:
+        rendered.save(out_path, format="PNG")
+    return out_path
+
+
+def _save_step_as_dialog(
+    step: dict,
+    step_num: int,
+    parent: tk.Misc,
+    project_meta: Optional[dict] = None,
+) -> Optional[str]:
+    """Prompt for a destination path and save the step as PDF, Word (.docx), or an image."""
     raw_path = step.get("raw_path", "")
     if not raw_path or not os.path.exists(raw_path):
         messagebox.showwarning("No Screenshot", "This step does not have an image to save.", parent=parent)
         return None
 
     safe_title = "".join(c if c.isalnum() or c in " -_" else "_" for c in (step.get("title") or f"Step_{step_num}")).strip()
-    initial_name = f"step_{step_num}_{safe_title[:36]}.png" if safe_title else f"step_{step_num}.png"
+    initial_name = f"step_{step_num}_{safe_title[:36]}.pdf" if safe_title else f"step_{step_num}.pdf"
 
     out_path = filedialog.asksaveasfilename(
         parent=parent,
-        title="Save Annotated Step Image As",
+        title="Save Step As (PDF / Word / Image)",
         initialdir=EXPORTS_ROOT,
         initialfile=initial_name,
-        defaultextension=".png",
+        defaultextension=".pdf",
         filetypes=[
+            ("PDF Document", "*.pdf"),
+            ("Word Document", "*.docx"),
             ("PNG Image", "*.png"),
             ("JPEG Image", "*.jpg *.jpeg"),
             ("WebP Image", "*.webp"),
@@ -111,15 +148,7 @@ def _save_step_image_dialog(step: dict, step_num: int, parent: tk.Misc) -> Optio
     if not out_path:
         return None
 
-    rendered = render_annotated_image(raw_path, step.get("annotations", []), crop=step.get("crop"))
-    ext = os.path.splitext(out_path)[1].lower()
-    if ext in (".jpg", ".jpeg"):
-        rendered.convert("RGB").save(out_path, format="JPEG", quality=95)
-    elif ext == ".webp":
-        rendered.save(out_path, format="WEBP", quality=95)
-    else:
-        rendered.save(out_path, format="PNG")
-    return out_path
+    return _export_single_step_to_path(step, step_num, out_path, project_meta=project_meta)
 
 
 class AnnotatedCanvasPane(tk.Frame):
@@ -360,12 +389,14 @@ class QuickAnnotateDialog(tk.Toplevel):
         on_keep: Callable[[dict], None],
         on_discard: Callable[[dict], None],
         icon_photo: Optional[ImageTk.PhotoImage] = None,
+        project_meta: Optional[dict] = None,
     ) -> None:
         super().__init__(parent)
         self.step = step
         self.step_number = step_number
         self._on_keep = on_keep
         self._on_discard = on_discard
+        self._project_meta = dict(project_meta or {})
         self._resolved = False
 
         self.title(f"{APP_NAME} — Annotate Step {step_number}")
@@ -486,7 +517,7 @@ class QuickAnnotateDialog(tk.Toplevel):
 
         tk.Button(
             footer,
-            text="💾 Save Step Image As...",
+            text="💾 Save Step As (PDF / Word / Image)...",
             bg="#334155",
             fg="#FFFFFF",
             activebackground="#1E293B",
@@ -496,7 +527,7 @@ class QuickAnnotateDialog(tk.Toplevel):
             padx=14,
             pady=6,
             cursor="hand2",
-            command=self.save_image_as,
+            command=self.save_step_as,
         ).pack(side="left", padx=10)
 
         tk.Button(
@@ -527,9 +558,14 @@ class QuickAnnotateDialog(tk.Toplevel):
         self.step["description"] = self.desc_text.get("1.0", "end-1c").strip()
         self.step["note"] = self.note_text.get("1.0", "end-1c").strip()
 
-    def save_image_as(self) -> Optional[str]:
+    def save_step_as(self, out_path: Optional[str] = None) -> Optional[str]:
         self._sync_fields_to_step()
-        return _save_step_image_dialog(self.step, self.step_number, parent=self)
+        if out_path is not None:
+            return _export_single_step_to_path(self.step, self.step_number, out_path, project_meta=self._project_meta)
+        return _save_step_as_dialog(self.step, self.step_number, parent=self, project_meta=self._project_meta)
+
+    def save_image_as(self) -> Optional[str]:
+        return self.save_step_as()
 
     def keep(self) -> None:
         if self._resolved:
@@ -680,76 +716,69 @@ class StepGuideApp:
             fg="#FFFFFF",
             font=(UI_FONT, 9, "bold"),
             relief="flat",
-            padx=10,
+            padx=9,
             pady=5,
             cursor="hand2",
             command=self.manual_clean_snap_with_hide,
-        ).pack(side="left", padx=4)
+        ).pack(side="left", padx=3)
 
         tk.Button(
             topbar,
-            text="📂 Import Screenshots",
+            text="📂 Import",
             bg="#334155",
             fg="#FFFFFF",
             font=(UI_FONT, 9, "bold"),
             relief="flat",
-            padx=10,
+            padx=9,
             pady=5,
             cursor="hand2",
             command=self.import_screenshots,
-        ).pack(side="left", padx=4)
-
-        tk.Button(
-            topbar,
-            text="💾 Save Current Image As...",
-            bg="#334155",
-            fg="#FFFFFF",
-            font=(UI_FONT, 9, "bold"),
-            relief="flat",
-            padx=10,
-            pady=5,
-            cursor="hand2",
-            command=self.save_current_image_as,
-        ).pack(side="left", padx=4)
+        ).pack(side="left", padx=3)
 
         # Right side of topbar
         tk.Button(
             topbar,
-            text="Export PDF + DOCX + PPTX + MD + HTML",
+            text="Save PDF (.pdf)",
             bg="#16A34A",
             fg="#FFFFFF",
             activebackground="#15803D",
             activeforeground="#FFFFFF",
             font=(UI_FONT, 9, "bold"),
             relief="flat",
-            padx=11,
+            padx=10,
             pady=5,
             cursor="hand2",
-            command=self.export_all,
-        ).pack(side="right", padx=4)
-
-        tk.Button(
-            topbar,
-            text="Open Project",
-            bg="#334155",
-            fg="#FFFFFF",
-            font=(UI_FONT, 9),
-            relief="flat",
-            padx=9,
-            pady=5,
-            command=self.load_project,
+            command=self.save_pdf,
         ).pack(side="right", padx=3)
 
         tk.Button(
             topbar,
-            text="Save Project",
-            bg="#334155",
+            text="Save Word (.docx)",
+            bg="#2563EB",
             fg="#FFFFFF",
-            font=(UI_FONT, 9),
+            activebackground="#1D4ED8",
+            activeforeground="#FFFFFF",
+            font=(UI_FONT, 9, "bold"),
+            relief="flat",
+            padx=10,
+            pady=5,
+            cursor="hand2",
+            command=self.save_word,
+        ).pack(side="right", padx=3)
+
+        tk.Button(
+            topbar,
+            text="Export All...",
+            bg="#0F766E",
+            fg="#FFFFFF",
+            activebackground="#115E59",
+            activeforeground="#FFFFFF",
+            font=(UI_FONT, 9, "bold"),
             relief="flat",
             padx=9,
             pady=5,
-            command=self.save_project,
+            cursor="hand2",
+            command=self.export_all,
         ).pack(side="right", padx=3)
 
         # --- Recording Controls & Window Lock Strip ---
@@ -767,7 +796,7 @@ class StepGuideApp:
             activeforeground="#FFFFFF",
             font=(UI_FONT, 9, "bold"),
             command=self._sync_auto_click,
-        ).pack(side="left", padx=(0, 12))
+        ).pack(side="left", padx=(0, 10))
 
         tk.Checkbutton(
             ctrl_bar,
@@ -779,7 +808,7 @@ class StepGuideApp:
             activebackground="#0F172A",
             activeforeground="#FFFFFF",
             font=(UI_FONT, 9, "bold"),
-        ).pack(side="left", padx=(0, 18))
+        ).pack(side="left", padx=(0, 14))
 
         tk.Label(
             ctrl_bar,
@@ -793,7 +822,7 @@ class StepGuideApp:
             ctrl_bar,
             textvariable=self.lock_display_var,
             state="readonly",
-            width=32,
+            width=26,
             postcommand=self._refresh_window_list,
         )
         self._studio_lock_combo.pack(side="left", padx=(0, 4))
@@ -805,6 +834,32 @@ class StepGuideApp:
             textvariable=self.lock_btn_text_var,
             command=self.toggle_lock_current,
         ).pack(side="left", padx=4)
+
+        tk.Button(
+            ctrl_bar,
+            text="Open Project",
+            bg="#334155",
+            fg="#FFFFFF",
+            font=(UI_FONT, 8, "bold"),
+            relief="flat",
+            padx=9,
+            pady=3,
+            cursor="hand2",
+            command=self.load_project,
+        ).pack(side="right", padx=3)
+
+        tk.Button(
+            ctrl_bar,
+            text="Save Project",
+            bg="#334155",
+            fg="#FFFFFF",
+            font=(UI_FONT, 8, "bold"),
+            relief="flat",
+            padx=9,
+            pady=3,
+            cursor="hand2",
+            command=self.save_project,
+        ).pack(side="right", padx=3)
 
         # --- Helper Banner ---
         hint = tk.Label(
@@ -858,9 +913,24 @@ class StepGuideApp:
 
         step_btns = tk.Frame(left_frame, bg="#F8FAFC", padx=8, pady=8)
         step_btns.pack(fill="x")
-        ttk.Button(step_btns, text="▲ Up", width=7, command=lambda: self.move_step(-1)).grid(row=0, column=0, padx=2, pady=2)
-        ttk.Button(step_btns, text="▼ Down", width=7, command=lambda: self.move_step(1)).grid(row=0, column=1, padx=2, pady=2)
-        ttk.Button(step_btns, text="🗑 Delete", width=8, command=self.delete_step).grid(row=0, column=2, padx=2, pady=2)
+        step_btns.columnconfigure((0, 1, 2), weight=1)
+        ttk.Button(step_btns, text="▲ Up", width=7, command=lambda: self.move_step(-1)).grid(row=0, column=0, padx=2, pady=2, sticky="ew")
+        ttk.Button(step_btns, text="▼ Down", width=7, command=lambda: self.move_step(1)).grid(row=0, column=1, padx=2, pady=2, sticky="ew")
+        ttk.Button(step_btns, text="🗑 Delete", width=8, command=self.delete_step).grid(row=0, column=2, padx=2, pady=2, sticky="ew")
+        tk.Button(
+            step_btns,
+            text="💾 Save Step As...",
+            bg="#334155",
+            fg="#FFFFFF",
+            activebackground="#1E293B",
+            activeforeground="#FFFFFF",
+            font=(UI_FONT, 9, "bold"),
+            relief="flat",
+            padx=8,
+            pady=5,
+            cursor="hand2",
+            command=self.save_current_step_as,
+        ).grid(row=1, column=0, columnspan=3, padx=2, pady=(6, 0), sticky="ew")
 
         # 2. Center: Annotation Toolbar + Canvas
         self.canvas_pane = AnnotatedCanvasPane(
@@ -1406,6 +1476,7 @@ class StepGuideApp:
             on_keep=self._on_quick_keep,
             on_discard=self._on_quick_discard,
             icon_photo=self._app_icon_photo,
+            project_meta=self.project.get("meta", {}),
         )
         self.quick_dialog = dlg
         return dlg
@@ -1535,14 +1606,99 @@ class StepGuideApp:
         self.project["meta"]["objective"] = self.meta_obj_text.get("1.0", "end-1c")
 
     # ------------------------------------------------------------------ Save / Load / Export
-    def save_current_image_as(self) -> None:
+    def _safe_guide_filename(self) -> str:
+        default_name = (self.project["meta"].get("title") or "Step_Guide").strip()
+        return "".join(c if c.isalnum() or c in " -_" else "_" for c in default_name).strip() or "Step_Guide"
+
+    def save_current_step_as(self, out_path: Optional[str] = None) -> Optional[str]:
         step = self._get_selected_step()
         if step is None or self.selected_idx is None:
-            messagebox.showwarning("No Step Selected", "Please select a step first before saving its image.")
-            return
-        saved = _save_step_image_dialog(step, self.selected_idx + 1, parent=self.root)
+            messagebox.showwarning("No Step Selected", "Please select a step first before saving it.")
+            return None
+        if out_path is not None:
+            saved = _export_single_step_to_path(
+                step,
+                self.selected_idx + 1,
+                out_path,
+                project_meta=self.project.get("meta", {}),
+            )
+        else:
+            saved = _save_step_as_dialog(
+                step,
+                self.selected_idx + 1,
+                parent=self.root,
+                project_meta=self.project.get("meta", {}),
+            )
         if saved:
-            self.status_var.set(f"Saved annotated step image: {saved}")
+            self.status_var.set(f"Saved step: {saved}")
+        return saved
+
+    def save_current_image_as(self) -> Optional[str]:
+        return self.save_current_step_as()
+
+    def save_word(self, out_docx: Optional[str] = None) -> Optional[str]:
+        if not self.project["steps"]:
+            messagebox.showwarning("No Steps", "Please record or import at least one step before saving.")
+            return None
+        interactive = out_docx is None
+        if out_docx is None:
+            out_docx = filedialog.asksaveasfilename(
+                title="Save Guide as Word Document (.docx)",
+                initialdir=EXPORTS_ROOT,
+                initialfile=f"{self._safe_guide_filename()}.docx",
+                defaultextension=".docx",
+                filetypes=[("Word Document", "*.docx")],
+            )
+            if not out_docx:
+                return None
+
+        try:
+            self.status_var.set("Generating Word document (.docx)...")
+            self.root.update_idletasks()
+            export_docx(self.project, out_docx, progress_cb=lambda m: self.status_var.set(m))
+            self.status_var.set(f"Saved Word document: {out_docx}")
+            if interactive and messagebox.askyesno(
+                "Word Document Saved",
+                f"Saved Word guide:\n\n{out_docx}\n\nOpen it now?",
+            ):
+                _open_file_cross_platform(out_docx)
+            return out_docx
+        except Exception as exc:
+            messagebox.showerror("Save Error", f"Failed to save Word document:\n{exc}")
+            self.status_var.set("Word save failed.")
+            return None
+
+    def save_pdf(self, out_pdf: Optional[str] = None) -> Optional[str]:
+        if not self.project["steps"]:
+            messagebox.showwarning("No Steps", "Please record or import at least one step before saving.")
+            return None
+        interactive = out_pdf is None
+        if out_pdf is None:
+            out_pdf = filedialog.asksaveasfilename(
+                title="Save Guide as PDF (.pdf)",
+                initialdir=EXPORTS_ROOT,
+                initialfile=f"{self._safe_guide_filename()}.pdf",
+                defaultextension=".pdf",
+                filetypes=[("PDF Document", "*.pdf")],
+            )
+            if not out_pdf:
+                return None
+
+        try:
+            self.status_var.set("Generating PDF document (.pdf)...")
+            self.root.update_idletasks()
+            export_pdf(self.project, out_pdf, progress_cb=lambda m: self.status_var.set(m))
+            self.status_var.set(f"Saved PDF document: {out_pdf}")
+            if interactive and messagebox.askyesno(
+                "PDF Saved",
+                f"Saved PDF guide:\n\n{out_pdf}\n\nOpen it now?",
+            ):
+                _open_file_cross_platform(out_pdf)
+            return out_pdf
+        except Exception as exc:
+            messagebox.showerror("Save Error", f"Failed to save PDF:\n{exc}")
+            self.status_var.set("PDF save failed.")
+            return None
 
     def save_project(self) -> None:
         path = filedialog.asksaveasfilename(
@@ -1583,12 +1739,10 @@ class StepGuideApp:
             messagebox.showwarning("No Steps", "Please record or import at least one step before exporting.")
             return
 
-        default_name = (self.project["meta"].get("title") or "Step_Guide").strip()
-        safe_name = "".join(c if c.isalnum() or c in " -_" else "_" for c in default_name).strip() or "Step_Guide"
         out_pdf = filedialog.asksaveasfilename(
             title="Choose Output PDF Name (DOCX, PPTX, MD & HTML saved alongside it)",
             initialdir=EXPORTS_ROOT,
-            initialfile=f"{safe_name}.pdf",
+            initialfile=f"{self._safe_guide_filename()}.pdf",
             defaultextension=".pdf",
             filetypes=[("PDF Document", "*.pdf")],
         )
