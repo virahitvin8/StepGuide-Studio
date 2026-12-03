@@ -16,11 +16,17 @@ from typing import Callable, Optional
 
 from PIL import Image, ImageTk
 
-from capture import GlobalStepListener, render_annotated_image
+from capture import GlobalStepListener, is_window_match, render_annotated_image
 from exporter import export_docx, export_html, export_markdown, export_pdf, export_pptx
 from platform_hooks import get_active_window_info, list_open_windows
 from updater import check_for_updates, download_and_apply_update, is_frozen
 from version import __version__
+from video_engine import (
+    ScreenVideoRecorder,
+    build_default_segments,
+    render_segment_preview,
+    render_video,
+)
 
 
 APP_NAME = "StepGuide Studio"
@@ -633,6 +639,651 @@ class QuickAnnotateDialog(tk.Toplevel):
         self._on_discard(self.step)
 
 
+class AnimatedBlockIndicator(tk.Canvas):
+    """Compact 4-block animated pulse indicator for recording and background video/export tasks."""
+
+    _PALETTES = {
+        "idle": ("#334155", "#334155", "#334155", "#334155"),
+        "paused": ("#F59E0B", "#92400E", "#F59E0B", "#92400E"),
+        "recording": ("#EF4444", "#F87171", "#FCA5A5", "#991B1B"),
+        "busy": ("#3B82F6", "#60A5FA", "#38BDF8", "#1D4ED8"),
+    }
+
+    def __init__(self, parent: tk.Misc, bg: str = "#0F172A", block_size: int = 8, gap: int = 4) -> None:
+        width = block_size * 4 + gap * 5
+        height = block_size + 10
+        super().__init__(parent, width=width, height=height, bg=bg, highlightthickness=0, bd=0)
+        self._bg = bg
+        self._block_size = block_size
+        self._gap = gap
+        self._mode = "idle"
+        self._phase = 0
+        self._after_id: Optional[str] = None
+        self._rects: list[int] = []
+
+        for i in range(4):
+            x1 = gap + i * (block_size + gap)
+            y1 = 5
+            rid = self.create_rectangle(
+                x1, y1, x1 + block_size, y1 + block_size,
+                fill="#334155", outline="",
+            )
+            self._rects.append(rid)
+
+        self.bind("<Destroy>", self._on_destroy)
+
+    def start(self, mode: str = "recording") -> None:
+        self._mode = mode if mode in self._PALETTES else "busy"
+        if self._after_id is None:
+            self._tick()
+
+    def set_paused(self, paused: bool) -> None:
+        if paused:
+            self.start("paused")
+        else:
+            self.start("recording")
+
+    def stop(self) -> None:
+        self._mode = "idle"
+        if self._after_id is not None:
+            try:
+                self.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+            self._after_id = None
+        self._draw_frame(idle=True)
+
+    def _draw_frame(self, idle: bool = False) -> None:
+        colors = self._PALETTES["idle"] if idle else self._PALETTES.get(self._mode, self._PALETTES["busy"])
+        bs = self._block_size
+        gap = self._gap
+        for i, rid in enumerate(self._rects):
+            x1 = gap + i * (bs + gap)
+            if idle:
+                y_off = 0
+                c = colors[0]
+            else:
+                step = (i - self._phase) % 4
+                y_off = -3 if step == 0 else (-1 if step == 1 else 0)
+                c = colors[step]
+            try:
+                self.coords(rid, x1, 5 + y_off, x1 + bs, 5 + bs + y_off)
+                self.itemconfig(rid, fill=c)
+            except tk.TclError:
+                return
+
+    def _tick(self) -> None:
+        if self._mode == "idle":
+            self._after_id = None
+            return
+        self._draw_frame(idle=False)
+        self._phase = (self._phase + 1) % 4
+        try:
+            self._after_id = self.after(150, self._tick)
+        except tk.TclError:
+            self._after_id = None
+
+    def _on_destroy(self, _event=None) -> None:
+        if self._after_id is not None:
+            try:
+                self.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+            self._after_id = None
+
+
+class VideoEditorDialog(tk.Toplevel):
+    """Screen-Studio-style Video Speed, Smooth Zoom, and Annotation Editor."""
+
+    SPEED_OPTIONS = (0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5)
+    ZOOM_OPTIONS = (1.0, 1.25, 1.5, 2.0, 2.5)
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        project: dict,
+        video_meta: Optional[dict],
+        segments: Optional[list[dict]] = None,
+        on_segments_changed: Optional[Callable[[list[dict]], None]] = None,
+        icon_photo: Optional[ImageTk.PhotoImage] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.project = project
+        self.video_meta = video_meta
+        self._on_segments_changed = on_segments_changed
+        self.segments: list[dict] = (
+            [dict(s) for s in segments] if segments else build_default_segments(project, video_meta)
+        )
+        self.selected_seg_idx: Optional[int] = 0 if self.segments else None
+        self._preview_photo: Optional[ImageTk.PhotoImage] = None
+        self._preview_box: tuple[int, int, int, int] = (0, 0, 1, 1)
+        self._exporting = False
+        self._closed = False
+        self._suppress_sync = False
+
+        self.title(f"{APP_NAME} — Video Speed & Zoom Editor")
+        self.geometry("1160x740")
+        self.minsize(940, 620)
+        self.configure(bg="#F8FAFC")
+        _apply_window_icon(self, icon_photo)
+
+        self.speed_var = tk.DoubleVar(value=1.0)
+        self.zoom_var = tk.DoubleVar(value=1.0)
+        self.show_anns_var = tk.BooleanVar(value=True)
+        self.show_banner_var = tk.BooleanVar(value=True)
+        self.seg_info_var = tk.StringVar(value="")
+        self.focus_info_var = tk.StringVar(value="Focus: Center (0.50, 0.50)")
+        self.total_dur_var = tk.StringVar(value="")
+        self.export_status_var = tk.StringVar(value="Ready to export .mp4 or .gif")
+
+        self._build_ui()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        if self.segments:
+            self._refresh_segment_list()
+            self._select_segment(0)
+        self.after(60, self._render_preview)
+
+    def _build_ui(self) -> None:
+        hdr = tk.Frame(self, bg="#1E293B", padx=14, pady=9)
+        hdr.pack(fill="x")
+        tk.Label(
+            hdr,
+            text="🎬 Video Speed, Smooth Zoom & Annotation Editor",
+            bg="#1E293B",
+            fg="#FFFFFF",
+            font=(UI_FONT, 11, "bold"),
+        ).pack(side="left")
+        tk.Label(
+            hdr,
+            textvariable=self.total_dur_var,
+            bg="#1E293B",
+            fg="#94A3B8",
+            font=(UI_FONT, 9, "bold"),
+        ).pack(side="right")
+
+        body = tk.PanedWindow(self, orient="horizontal", sashwidth=5, bg="#CBD5E1")
+        body.pack(fill="both", expand=True)
+
+        # Left: Timeline Segments
+        left = tk.Frame(body, bg="#F8FAFC", width=265)
+        body.add(left, minsize=220)
+        tk.Label(
+            left,
+            text="Timeline Segments",
+            bg="#F8FAFC",
+            fg="#0F172A",
+            font=(UI_FONT, 10, "bold"),
+            anchor="w",
+            padx=10,
+            pady=8,
+        ).pack(fill="x")
+
+        wrap = tk.Frame(left, bg="#F8FAFC", padx=8, pady=4)
+        wrap.pack(fill="both", expand=True)
+        self.seg_listbox = tk.Listbox(
+            wrap,
+            font=(UI_FONT, 9),
+            activestyle="none",
+            selectbackground="#2563EB",
+            selectforeground="#FFFFFF",
+            relief="solid",
+            bd=1,
+        )
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.seg_listbox.yview)
+        self.seg_listbox.config(yscrollcommand=sb.set)
+        self.seg_listbox.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.seg_listbox.bind("<<ListboxSelect>>", self._on_segment_selected)
+
+        # Center: Live Zoom & Annotation Preview
+        center = tk.Frame(body, bg="#1E293B")
+        body.add(center, minsize=480)
+        tk.Label(
+            center,
+            text="Live Preview — Click anywhere on frame to set zoom-in target",
+            bg="#0F172A",
+            fg="#CBD5E1",
+            font=(UI_FONT, 9),
+            pady=5,
+        ).pack(fill="x")
+
+        self.preview_canvas = tk.Canvas(center, bg="#0F172A", highlightthickness=0, cursor="crosshair")
+        self.preview_canvas.pack(fill="both", expand=True, padx=10, pady=10)
+        self.preview_canvas.bind("<Configure>", lambda _e: self._render_preview())
+        self.preview_canvas.bind("<Button-1>", self._on_preview_click)
+
+        # Right: Speed, Zoom & Overlay Controls
+        right = tk.Frame(body, bg="#F8FAFC", width=340, padx=12, pady=12)
+        body.add(right, minsize=300)
+
+        tk.Label(right, textvariable=self.seg_info_var, bg="#F1F5F9", fg="#0F172A", font=(UI_FONT, 9, "bold"), justify="left", anchor="w", padx=8, pady=8, wraplength=300).pack(fill="x", pady=(0, 10))
+
+        # Speed buttons
+        tk.Label(right, text="Playback Speed:", bg="#F8FAFC", font=(UI_FONT, 9, "bold")).pack(anchor="w")
+        spd_row = tk.Frame(right, bg="#F8FAFC")
+        spd_row.pack(fill="x", pady=(4, 10))
+        self._speed_buttons: dict[float, tk.Button] = {}
+        for i, spd in enumerate(self.SPEED_OPTIONS):
+            lbl = f"{spd:g}x"
+            btn = tk.Button(
+                spd_row,
+                text=lbl,
+                font=(UI_FONT, 8, "bold"),
+                relief="groove",
+                padx=6,
+                pady=4,
+                cursor="hand2",
+                command=lambda v=spd: self.set_speed(v),
+            )
+            btn.grid(row=i // 4, column=i % 4, padx=2, pady=2, sticky="ew")
+            spd_row.columnconfigure(i % 4, weight=1)
+            self._speed_buttons[spd] = btn
+
+        # Zoom controls
+        zoom_hdr = tk.Frame(right, bg="#F8FAFC")
+        zoom_hdr.pack(fill="x", pady=(4, 2))
+        tk.Label(zoom_hdr, text="Smooth Zoom In / Out:", bg="#F8FAFC", font=(UI_FONT, 9, "bold")).pack(side="left")
+        ttk.Button(zoom_hdr, text="Zoom Out (1.0x)", command=lambda: self.set_zoom(1.0)).pack(side="right")
+
+        zoom_btn_row = tk.Frame(right, bg="#F8FAFC")
+        zoom_btn_row.pack(fill="x", pady=(2, 4))
+        self._zoom_buttons: dict[float, tk.Button] = {}
+        for i, z in enumerate(self.ZOOM_OPTIONS):
+            btn = tk.Button(
+                zoom_btn_row,
+                text=f"{z:g}x",
+                font=(UI_FONT, 8, "bold"),
+                relief="groove",
+                padx=5,
+                pady=3,
+                cursor="hand2",
+                command=lambda v=z: self.set_zoom(v),
+            )
+            btn.grid(row=0, column=i, padx=2, sticky="ew")
+            zoom_btn_row.columnconfigure(i, weight=1)
+            self._zoom_buttons[z] = btn
+
+        self.zoom_scale = tk.Scale(
+            right,
+            from_=1.0,
+            to=2.5,
+            resolution=0.05,
+            orient="horizontal",
+            variable=self.zoom_var,
+            bg="#F8FAFC",
+            highlightthickness=0,
+            command=lambda _v: self._on_zoom_slider(),
+        )
+        self.zoom_scale.pack(fill="x", pady=(0, 4))
+
+        focus_row = tk.Frame(right, bg="#F8FAFC")
+        focus_row.pack(fill="x", pady=(0, 10))
+        tk.Label(focus_row, textvariable=self.focus_info_var, bg="#F8FAFC", fg="#475569", font=(UI_FONT, 8)).pack(side="left")
+        ttk.Button(focus_row, text="Center Focus", command=self._reset_focus).pack(side="right")
+
+        # Overlays
+        tk.Label(right, text="Step Overlays:", bg="#F8FAFC", font=(UI_FONT, 9, "bold")).pack(anchor="w")
+        tk.Checkbutton(
+            right,
+            text="Show Step Annotations",
+            variable=self.show_anns_var,
+            bg="#F8FAFC",
+            command=self._sync_segment_toggles,
+        ).pack(anchor="w", pady=2)
+        tk.Checkbutton(
+            right,
+            text="Show Step Banner",
+            variable=self.show_banner_var,
+            bg="#F8FAFC",
+            command=self._sync_segment_toggles,
+        ).pack(anchor="w", pady=(0, 12))
+
+        ttk.Button(right, text="Apply Speed & Zoom to All Segments", command=self.apply_to_all).pack(fill="x", pady=4)
+
+        # Footer Export Bar
+        footer = tk.Frame(self, bg="#0F172A", padx=12, pady=8)
+        footer.pack(fill="x", side="bottom")
+
+        self.video_block_anim = AnimatedBlockIndicator(footer, bg="#0F172A")
+        self.video_block_anim.pack(side="left", padx=(0, 8))
+
+        tk.Label(
+            footer,
+            textvariable=self.export_status_var,
+            bg="#0F172A",
+            fg="#E2E8F0",
+            font=(UI_FONT, 9),
+            anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+
+        ttk.Button(footer, text="Close", command=self._on_close).pack(side="right", padx=6)
+        self.export_btn = tk.Button(
+            footer,
+            text="🎬 Export Video (.mp4 / .gif)...",
+            bg="#16A34A",
+            fg="#FFFFFF",
+            activebackground="#15803D",
+            activeforeground="#FFFFFF",
+            font=(UI_FONT, 9, "bold"),
+            relief="flat",
+            padx=14,
+            pady=6,
+            cursor="hand2",
+            command=self.export_video_dialog,
+        )
+        self.export_btn.pack(side="right", padx=4)
+
+    def _current_segment(self) -> Optional[dict]:
+        if self.selected_seg_idx is None or not (0 <= self.selected_seg_idx < len(self.segments)):
+            return None
+        return self.segments[self.selected_seg_idx]
+
+    def _update_total_duration(self) -> None:
+        total_out = 0.0
+        for s in self.segments:
+            src_dur = max(0.25, float(s.get("end_t", 0.0)) - float(s.get("start_t", 0.0)))
+            spd = max(0.25, float(s.get("speed", 1.0)))
+            total_out += max(0.25, src_dur / spd)
+        self.total_dur_var.set(f"{len(self.segments)} segments  |  Est. Video Length: {total_out:.1f}s")
+
+    def _refresh_segment_list(self) -> None:
+        self.seg_listbox.delete(0, tk.END)
+        for i, seg in enumerate(self.segments, start=1):
+            spd = float(seg.get("speed", 1.0))
+            zm = float(seg.get("zoom", 1.0))
+            title = seg.get("title") or f"Segment {i}"
+            self.seg_listbox.insert(tk.END, f"{i}. {title[:24]}  [{spd:g}x | {zm:g}x]")
+        if self.selected_seg_idx is not None and 0 <= self.selected_seg_idx < len(self.segments):
+            self.seg_listbox.selection_clear(0, tk.END)
+            self.seg_listbox.selection_set(self.selected_seg_idx)
+        self._update_total_duration()
+        if self._on_segments_changed:
+            self._on_segments_changed(self.segments)
+
+    def _on_segment_selected(self, _event=None) -> None:
+        sel = self.seg_listbox.curselection()
+        if sel:
+            self._select_segment(sel[0])
+
+    def _select_segment(self, idx: int) -> None:
+        if idx < 0 or idx >= len(self.segments):
+            return
+        self.selected_seg_idx = idx
+        seg = self.segments[idx]
+        self._suppress_sync = True
+        self.speed_var.set(float(seg.get("speed", 1.0)))
+        self.zoom_var.set(float(seg.get("zoom", 1.0)))
+        self.show_anns_var.set(bool(seg.get("show_annotations", True)))
+        self.show_banner_var.set(bool(seg.get("show_banner", True)))
+        self._suppress_sync = False
+
+        self._highlight_choice_buttons()
+        self._update_segment_info()
+        self.seg_listbox.selection_clear(0, tk.END)
+        self.seg_listbox.selection_set(idx)
+        self._render_preview()
+
+    def _highlight_choice_buttons(self) -> None:
+        cur_spd = round(self.speed_var.get(), 2)
+        for spd, btn in self._speed_buttons.items():
+            active = abs(spd - cur_spd) < 0.01
+            btn.config(bg="#2563EB" if active else "#FFFFFF", fg="#FFFFFF" if active else "#0F172A")
+        cur_zm = round(self.zoom_var.get(), 2)
+        for z, btn in self._zoom_buttons.items():
+            active = abs(z - cur_zm) < 0.01
+            btn.config(bg="#2563EB" if active else "#FFFFFF", fg="#FFFFFF" if active else "#0F172A")
+
+    def _update_segment_info(self) -> None:
+        seg = self._current_segment()
+        if not seg:
+            self.seg_info_var.set("No segment selected.")
+            return
+        start_t = float(seg.get("start_t", 0.0))
+        end_t = float(seg.get("end_t", 0.0))
+        spd = max(0.25, float(seg.get("speed", 1.0)))
+        out_dur = max(0.25, (end_t - start_t) / spd)
+        self.seg_info_var.set(
+            f"{seg.get('title', 'Step')}\n"
+            f"Clip: {start_t:.1f}s – {end_t:.1f}s   →   Output: {out_dur:.1f}s ({spd:g}x)"
+        )
+        cx = float(seg.get("zoom_cx", 0.5))
+        cy = float(seg.get("zoom_cy", 0.5))
+        self.focus_info_var.set(f"Focus: ({cx:.2f}, {cy:.2f})")
+
+    def set_speed(self, speed: float) -> None:
+        seg = self._current_segment()
+        if not seg:
+            return
+        seg["speed"] = float(speed)
+        self.speed_var.set(float(speed))
+        self._highlight_choice_buttons()
+        self._update_segment_info()
+        self._refresh_segment_list()
+
+    def set_zoom(self, zoom: float) -> None:
+        seg = self._current_segment()
+        if not seg:
+            return
+        seg["zoom"] = float(zoom)
+        self.zoom_var.set(float(zoom))
+        self._highlight_choice_buttons()
+        self._refresh_segment_list()
+        self._render_preview()
+
+    def _on_zoom_slider(self) -> None:
+        if self._suppress_sync:
+            return
+        seg = self._current_segment()
+        if not seg:
+            return
+        seg["zoom"] = round(float(self.zoom_var.get()), 2)
+        self._highlight_choice_buttons()
+        self._refresh_segment_list()
+        self._render_preview()
+
+    def _reset_focus(self) -> None:
+        seg = self._current_segment()
+        if not seg:
+            return
+        seg["zoom_cx"] = 0.5
+        seg["zoom_cy"] = 0.5
+        self._update_segment_info()
+        self._render_preview()
+
+    def _sync_segment_toggles(self) -> None:
+        seg = self._current_segment()
+        if not seg:
+            return
+        seg["show_annotations"] = bool(self.show_anns_var.get())
+        seg["show_banner"] = bool(self.show_banner_var.get())
+        if self._on_segments_changed:
+            self._on_segments_changed(self.segments)
+        self._render_preview()
+
+    def apply_to_all(self) -> None:
+        seg = self._current_segment()
+        if not seg:
+            return
+        spd = float(seg.get("speed", 1.0))
+        zm = float(seg.get("zoom", 1.0))
+        anns = bool(seg.get("show_annotations", True))
+        banner = bool(seg.get("show_banner", True))
+        for item in self.segments:
+            item["speed"] = spd
+            item["zoom"] = zm
+            item["show_annotations"] = anns
+            item["show_banner"] = banner
+        self._refresh_segment_list()
+        self.export_status_var.set(f"Applied {spd:g}x speed & {zm:g}x zoom to all {len(self.segments)} segments.")
+
+    def _on_preview_click(self, event) -> None:
+        seg = self._current_segment()
+        if not seg:
+            return
+        x0, y0, dw, dh = self._preview_box
+        if dw <= 1 or dh <= 1:
+            return
+        rel_x = max(0.0, min(1.0, (event.x - x0) / dw))
+        rel_y = max(0.0, min(1.0, (event.y - y0) / dh))
+        # Map relative click back to full-frame coords if currently zoomed in
+        zoom = max(1.0, float(seg.get("zoom", 1.0)))
+        if zoom > 1.001:
+            half_w = 0.5 / zoom
+            half_h = 0.5 / zoom
+            win_x1 = max(0.0, min(1.0 - 2 * half_w, float(seg.get("zoom_cx", 0.5)) - half_w))
+            win_y1 = max(0.0, min(1.0 - 2 * half_h, float(seg.get("zoom_cy", 0.5)) - half_h))
+            nx = win_x1 + rel_x * (2 * half_w)
+            ny = win_y1 + rel_y * (2 * half_h)
+        else:
+            nx, ny = rel_x, rel_y
+        seg["zoom_cx"] = round(max(0.05, min(0.95, nx)), 4)
+        seg["zoom_cy"] = round(max(0.05, min(0.95, ny)), 4)
+        self._update_segment_info()
+        if self._on_segments_changed:
+            self._on_segments_changed(self.segments)
+        self._render_preview()
+
+    def _render_preview(self) -> None:
+        self.preview_canvas.delete("all")
+        seg = self._current_segment()
+        if not seg:
+            return
+        cw = max(160, self.preview_canvas.winfo_width() - 16)
+        ch = max(120, self.preview_canvas.winfo_height() - 16)
+        preview = render_segment_preview(
+            self.project,
+            self.video_meta,
+            seg,
+            zoom_progress=1.0,
+            max_size=(cw, ch),
+        )
+        self._preview_photo = ImageTk.PhotoImage(preview)
+        ox = max(4, (self.preview_canvas.winfo_width() - preview.width) // 2)
+        oy = max(4, (self.preview_canvas.winfo_height() - preview.height) // 2)
+        self._preview_box = (ox, oy, preview.width, preview.height)
+        self.preview_canvas.create_image(ox, oy, anchor="nw", image=self._preview_photo)
+
+        # Draw subtle zoom-focus reticle
+        zoom = max(1.0, float(seg.get("zoom", 1.0)))
+        cx = float(seg.get("zoom_cx", 0.5))
+        cy = float(seg.get("zoom_cy", 0.5))
+        if zoom > 1.001:
+            half_w = 0.5 / zoom
+            half_h = 0.5 / zoom
+            win_x1 = max(0.0, min(1.0 - 2 * half_w, cx - half_w))
+            win_y1 = max(0.0, min(1.0 - 2 * half_h, cy - half_h))
+            rx = (cx - win_x1) / (2 * half_w)
+            ry = (cy - win_y1) / (2 * half_h)
+        else:
+            rx, ry = cx, cy
+        px = ox + rx * preview.width
+        py = oy + ry * preview.height
+        self.preview_canvas.create_oval(px - 10, py - 10, px + 10, py + 10, outline="#38BDF8", width=2)
+        self.preview_canvas.create_line(px - 14, py, px + 14, py, fill="#38BDF8", width=1)
+        self.preview_canvas.create_line(px, py - 14, px, py + 14, fill="#38BDF8", width=1)
+
+    def export_video_dialog(self) -> None:
+        if self._exporting:
+            return
+        if not self.segments:
+            messagebox.showwarning("No Segments", "Nothing to export.", parent=self)
+            return
+
+        title = (self.project.get("meta", {}).get("title") or "Untitled_Guide").strip()
+        safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in title).strip() or "Untitled_Guide"
+        out_path = filedialog.asksaveasfilename(
+            parent=self,
+            title="Export Walkthrough Video (.mp4 or .gif)",
+            initialdir=EXPORTS_ROOT,
+            initialfile=f"{safe}.mp4",
+            defaultextension=".mp4",
+            filetypes=[
+                ("MP4 Video", "*.mp4"),
+                ("Animated GIF", "*.gif"),
+            ],
+        )
+        if not out_path:
+            return
+        self.start_video_export(out_path)
+
+    def start_video_export(self, out_path: str, blocking: bool = False) -> None:
+        """Render the edited timeline to MP4 (or GIF) with animated progress feedback."""
+        self._exporting = True
+        self.export_btn.config(state="disabled")
+        self.video_block_anim.start("busy")
+        self.export_status_var.set("Starting video render...")
+
+        def _worker() -> None:
+            tmp_mp4: Optional[str] = None
+            try:
+                ext = os.path.splitext(out_path)[1].lower()
+                if ext == ".gif":
+                    tmp_mp4 = os.path.splitext(out_path)[0] + "_tmp_render.mp4"
+                    render_video(
+                        self.project,
+                        self.video_meta,
+                        self.segments,
+                        tmp_mp4,
+                        out_gif_path=out_path,
+                        progress_cb=lambda m: self._post_ui(self.export_status_var.set, m),
+                    )
+                    if os.path.exists(tmp_mp4):
+                        try:
+                            os.remove(tmp_mp4)
+                        except OSError:
+                            pass
+                else:
+                    render_video(
+                        self.project,
+                        self.video_meta,
+                        self.segments,
+                        out_path,
+                        progress_cb=lambda m: self._post_ui(self.export_status_var.set, m),
+                    )
+                self._post_ui(self._on_export_done, True, out_path, "")
+            except Exception as exc:
+                if tmp_mp4 and os.path.exists(tmp_mp4):
+                    try:
+                        os.remove(tmp_mp4)
+                    except OSError:
+                        pass
+                self._post_ui(self._on_export_done, False, out_path, str(exc))
+
+        if blocking:
+            _worker()
+        else:
+            threading.Thread(target=_worker, daemon=True).start()
+
+    def _post_ui(self, fn: Callable[..., None], *args) -> None:
+        if self._closed:
+            return
+        try:
+            self.after(0, lambda: (not self._closed) and fn(*args))
+        except (tk.TclError, RuntimeError):
+            pass
+
+    def _on_export_done(self, ok: bool, out_path: str, err: str) -> None:
+        self._exporting = False
+        self.video_block_anim.stop()
+        try:
+            self.export_btn.config(state="normal")
+        except tk.TclError:
+            return
+        if ok:
+            self.export_status_var.set(f"Video saved: {out_path}")
+            if messagebox.askyesno("Video Exported", f"Saved walkthrough video:\n\n{out_path}\n\nOpen it now?", parent=self):
+                _open_file_cross_platform(out_path)
+        else:
+            self.export_status_var.set("Video export failed.")
+            messagebox.showerror("Video Export Error", f"Failed to render video:\n{err}", parent=self)
+
+    def _on_close(self) -> None:
+        self._closed = True
+        self.video_block_anim.stop()
+        self.destroy()
+
+
 class StepGuideApp:
     """Main Tkinter Studio + Floating Mini Recorder Bar."""
 
@@ -672,10 +1323,19 @@ class StepGuideApp:
 
         self.selected_idx: Optional[int] = None
         self.auto_click_var = tk.BooleanVar(value=True)
+        self.record_video_var = tk.BooleanVar(value=True)
         self.annotate_imm_var = tk.BooleanVar(value=True)
         self.auto_update_var = tk.BooleanVar(value=bool(self._settings.get("auto_update", True)))
         self.theme_var = tk.StringVar(value="grey")
         self._suppress_text_sync = False
+
+        # Video recorder & editor state
+        self.video_recorder: Optional[ScreenVideoRecorder] = None
+        self.video_meta: Optional[dict] = None
+        self.video_segments: Optional[list[dict]] = None
+        self.video_editor_dialog: Optional[VideoEditorDialog] = None
+        self.mini_block_anim: Optional[AnimatedBlockIndicator] = None
+        self.studio_block_anim: Optional[AnimatedBlockIndicator] = None
 
         # Window/Tab lock state
         self._window_map: dict[str, Optional[dict]] = {"All Windows (Unlocked)": None}
@@ -704,7 +1364,7 @@ class StepGuideApp:
         self.listener.start()
         self._refresh_window_list()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.root.after(1500, self._schedule_startup_update_check)
+        self._startup_update_after_id: Optional[str] = self.root.after(1500, self._schedule_startup_update_check)
 
     def _load_brand_icons(self) -> None:
         logo_png = _asset_path("logo.png")
@@ -737,8 +1397,8 @@ class StepGuideApp:
             text=APP_NAME,
             bg="#1E293B",
             fg="#FFFFFF",
-            font=(UI_FONT, 13, "bold"),
-        ).pack(side="left", padx=(0, 14))
+            font=(UI_FONT, 12, "bold"),
+        ).pack(side="left", padx=(0, 10))
 
         self.rec_btn = tk.Button(
             topbar,
@@ -747,23 +1407,23 @@ class StepGuideApp:
             fg="#FFFFFF",
             activebackground="#B91C1C",
             activeforeground="#FFFFFF",
-            font=(UI_FONT, 10, "bold"),
+            font=(UI_FONT, 9, "bold"),
             relief="flat",
-            padx=12,
+            padx=10,
             pady=5,
             cursor="hand2",
             command=self.start_recording,
         )
-        self.rec_btn.pack(side="left", padx=4)
+        self.rec_btn.pack(side="left", padx=3)
 
         tk.Button(
             topbar,
-            text="📸 Clean Snap (3s)",
+            text="📸 Snap (3s)",
             bg="#334155",
             fg="#FFFFFF",
             font=(UI_FONT, 9, "bold"),
             relief="flat",
-            padx=9,
+            padx=8,
             pady=5,
             cursor="hand2",
             command=self.manual_clean_snap_with_hide,
@@ -776,10 +1436,25 @@ class StepGuideApp:
             fg="#FFFFFF",
             font=(UI_FONT, 9, "bold"),
             relief="flat",
-            padx=9,
+            padx=8,
             pady=5,
             cursor="hand2",
             command=self.import_screenshots,
+        ).pack(side="left", padx=3)
+
+        tk.Button(
+            topbar,
+            text="🎬 Video Editor",
+            bg="#4F46E5",
+            fg="#FFFFFF",
+            activebackground="#4338CA",
+            activeforeground="#FFFFFF",
+            font=(UI_FONT, 9, "bold"),
+            relief="flat",
+            padx=9,
+            pady=5,
+            cursor="hand2",
+            command=self.open_video_editor,
         ).pack(side="left", padx=3)
 
         # Right side of topbar
@@ -792,7 +1467,7 @@ class StepGuideApp:
             activeforeground="#FFFFFF",
             font=(UI_FONT, 9, "bold"),
             relief="flat",
-            padx=10,
+            padx=9,
             pady=5,
             cursor="hand2",
             command=self.save_pdf,
@@ -807,7 +1482,7 @@ class StepGuideApp:
             activeforeground="#FFFFFF",
             font=(UI_FONT, 9, "bold"),
             relief="flat",
-            padx=10,
+            padx=9,
             pady=5,
             cursor="hand2",
             command=self.save_word,
@@ -822,14 +1497,14 @@ class StepGuideApp:
             activeforeground="#FFFFFF",
             font=(UI_FONT, 9, "bold"),
             relief="flat",
-            padx=9,
+            padx=8,
             pady=5,
             cursor="hand2",
             command=self.export_all,
         ).pack(side="right", padx=3)
 
         # --- Recording Controls & Window Lock Strip ---
-        ctrl_bar = tk.Frame(self.root, bg="#0F172A", padx=12, pady=6)
+        ctrl_bar = tk.Frame(self.root, bg="#0F172A", padx=10, pady=6)
         ctrl_bar.pack(fill="x")
 
         tk.Checkbutton(
@@ -841,9 +1516,21 @@ class StepGuideApp:
             selectcolor="#1E293B",
             activebackground="#0F172A",
             activeforeground="#FFFFFF",
-            font=(UI_FONT, 9, "bold"),
+            font=(UI_FONT, 8, "bold"),
             command=self._sync_auto_click,
-        ).pack(side="left", padx=(0, 10))
+        ).pack(side="left", padx=(0, 6))
+
+        tk.Checkbutton(
+            ctrl_bar,
+            text="Record Video",
+            variable=self.record_video_var,
+            bg="#0F172A",
+            fg="#E2E8F0",
+            selectcolor="#1E293B",
+            activebackground="#0F172A",
+            activeforeground="#FFFFFF",
+            font=(UI_FONT, 8, "bold"),
+        ).pack(side="left", padx=(0, 6))
 
         tk.Checkbutton(
             ctrl_bar,
@@ -854,25 +1541,25 @@ class StepGuideApp:
             selectcolor="#1E293B",
             activebackground="#0F172A",
             activeforeground="#FFFFFF",
-            font=(UI_FONT, 9, "bold"),
-        ).pack(side="left", padx=(0, 14))
+            font=(UI_FONT, 8, "bold"),
+        ).pack(side="left", padx=(0, 8))
 
         tk.Label(
             ctrl_bar,
-            text="Lock to Window:",
+            text="Lock:",
             bg="#0F172A",
             fg="#CBD5E1",
-            font=(UI_FONT, 9, "bold"),
-        ).pack(side="left", padx=(0, 6))
+            font=(UI_FONT, 8, "bold"),
+        ).pack(side="left", padx=(0, 4))
 
         self._studio_lock_combo = ttk.Combobox(
             ctrl_bar,
             textvariable=self.lock_display_var,
             state="readonly",
-            width=26,
+            width=20,
             postcommand=self._refresh_window_list,
         )
-        self._studio_lock_combo.pack(side="left", padx=(0, 4))
+        self._studio_lock_combo.pack(side="left", padx=(0, 3))
         self._studio_lock_combo.bind("<<ComboboxSelected>>", self._on_window_selected)
 
         ttk.Button(ctrl_bar, text="↻", width=3, command=self._refresh_window_list).pack(side="left", padx=2)
@@ -880,7 +1567,7 @@ class StepGuideApp:
             ctrl_bar,
             textvariable=self.lock_btn_text_var,
             command=self.toggle_lock_current,
-        ).pack(side="left", padx=4)
+        ).pack(side="left", padx=3)
 
         tk.Button(
             ctrl_bar,
@@ -889,11 +1576,11 @@ class StepGuideApp:
             fg="#FFFFFF",
             font=(UI_FONT, 8, "bold"),
             relief="flat",
-            padx=9,
+            padx=8,
             pady=3,
             cursor="hand2",
             command=self.load_project,
-        ).pack(side="right", padx=3)
+        ).pack(side="right", padx=2)
 
         tk.Button(
             ctrl_bar,
@@ -902,11 +1589,11 @@ class StepGuideApp:
             fg="#FFFFFF",
             font=(UI_FONT, 8, "bold"),
             relief="flat",
-            padx=9,
+            padx=8,
             pady=3,
             cursor="hand2",
             command=self.save_project,
-        ).pack(side="right", padx=3)
+        ).pack(side="right", padx=2)
 
         # --- Helper Banner ---
         hint = tk.Label(
@@ -1086,9 +1773,12 @@ class StepGuideApp:
             command=self._sync_theme,
         ).pack(anchor="w")
 
-        # Bottom Status Bar + Update Controls
+        # Bottom Status Bar + Animated Block Indicator + Update Controls
         status_bar = tk.Frame(self.root, bg="#0F172A")
         status_bar.pack(fill="x", side="bottom")
+
+        self.studio_block_anim = AnimatedBlockIndicator(status_bar, bg="#0F172A")
+        self.studio_block_anim.pack(side="left", padx=(8, 0), pady=2)
 
         self.status_var = tk.StringVar(value="Ready.")
         tk.Label(
@@ -1097,7 +1787,7 @@ class StepGuideApp:
             bg="#0F172A",
             fg="#E2E8F0",
             anchor="w",
-            padx=12,
+            padx=8,
             pady=4,
             font=(UI_FONT, 9),
         ).pack(side="left", fill="x", expand=True)
@@ -1276,9 +1966,34 @@ class StepGuideApp:
     def _sync_theme(self) -> None:
         self.project["meta"]["theme"] = self.theme_var.get()
 
+    def _is_video_capture_allowed(self) -> bool:
+        if not self.listener.recording or self.listener.paused or self.quick_dialog is not None:
+            return False
+        if self.listener.locked_window is not None:
+            try:
+                return is_window_match(get_active_window_info(), self.listener.locked_window)
+            except Exception:
+                return False
+        return True
+
+    def _video_monitor_point(self) -> Optional[tuple[int, int]]:
+        try:
+            cx, cy = self.listener._mouse_ctrl.position
+            return int(cx), int(cy)
+        except Exception:
+            return None
+
+    def _extract_step_coords(self, step: dict) -> tuple[Optional[int], Optional[int]]:
+        for ann in step.get("annotations") or []:
+            if "x" in ann and "y" in ann:
+                return int(ann["x"]), int(ann["y"])
+            if "x1" in ann and "x2" in ann and "y1" in ann and "y2" in ann:
+                return int((ann["x1"] + ann["x2"]) / 2), int((ann["y1"] + ann["y2"]) / 2)
+        return None, None
+
     def _is_point_inside_recorder(self, x: int, y: int) -> bool:
-        """Prevent clicks on StepGuide Studio, Mini Bar, or QuickAnnotateDialog from being recorded."""
-        for win in (self.root, self.mini_win, self.quick_dialog):
+        """Prevent clicks on StepGuide Studio, Mini Bar, QuickAnnotateDialog, or VideoEditorDialog from being recorded."""
+        for win in (self.root, self.mini_win, self.quick_dialog, self.video_editor_dialog):
             if win is None:
                 continue
             try:
@@ -1304,6 +2019,14 @@ class StepGuideApp:
         self.listener.capture_on_click = self.auto_click_var.get()
         self.listener.paused = False
         self.listener.recording = True
+        if self.record_video_var.get():
+            frames_dir = os.path.join(PROJECTS_ROOT, f"session_{self.session_id}", f"video_{int(time.time())}")
+            self.video_recorder = ScreenVideoRecorder(
+                target_fps=9.0,
+                is_allowed_cb=self._is_video_capture_allowed,
+                monitor_point_cb=self._video_monitor_point,
+            )
+            self.video_recorder.start(frames_dir)
         self.root.withdraw()
         self._show_mini_bar()
 
@@ -1311,6 +2034,16 @@ class StepGuideApp:
         """Stop capturing and return to the full Studio Editor."""
         self.listener.recording = False
         self.listener.paused = False
+        if self.video_recorder is not None:
+            try:
+                self.video_meta = self.video_recorder.stop()
+            except Exception:
+                self.video_meta = None
+            self.video_recorder = None
+            self.video_segments = None
+        if self.mini_block_anim is not None:
+            self.mini_block_anim.stop()
+            self.mini_block_anim = None
         if self.mini_win is not None:
             try:
                 self.mini_win.destroy()
@@ -1323,12 +2056,22 @@ class StepGuideApp:
         self._refresh_steps_list()
         if self.project["steps"] and self.selected_idx is None:
             self._select_step(0)
-        self.status_var.set(f"Recording stopped. {len(self.project['steps'])} steps ready to annotate and export.")
+        vid_note = ""
+        if self.video_meta and self.video_meta.get("frames"):
+            vid_note = f" + {len(self.video_meta['frames'])} video frames"
+        self.status_var.set(f"Recording stopped. {len(self.project['steps'])} steps{vid_note} ready.")
 
     def toggle_pause(self) -> None:
         if not self.listener.recording:
             return
         self.listener.paused = not self.listener.paused
+        if self.video_recorder is not None:
+            if self.listener.paused:
+                self.video_recorder.pause()
+            else:
+                self.video_recorder.resume()
+        if self.mini_block_anim is not None:
+            self.mini_block_anim.set_paused(self.listener.paused)
         self._update_mini_status()
         if self.mini_pause_btn:
             self.mini_pause_btn.config(text="▶ Resume (F10)" if self.listener.paused else "⏸ Pause (F10)")
@@ -1351,6 +2094,10 @@ class StepGuideApp:
 
         row1 = tk.Frame(win, bg="#0F172A")
         row1.pack(fill="x", padx=6, pady=(6, 2))
+
+        self.mini_block_anim = AnimatedBlockIndicator(row1, bg="#0F172A")
+        self.mini_block_anim.pack(side="left", padx=(2, 2))
+        self.mini_block_anim.set_paused(self.listener.paused)
 
         tk.Label(
             row1,
@@ -1408,7 +2155,19 @@ class StepGuideApp:
             activeforeground="#FFFFFF",
             font=(UI_FONT, 8, "bold"),
             command=self._sync_auto_click,
-        ).pack(side="left", padx=(0, 8))
+        ).pack(side="left", padx=(0, 6))
+
+        tk.Checkbutton(
+            row2,
+            text="Record Video",
+            variable=self.record_video_var,
+            bg="#1E293B",
+            fg="#E2E8F0",
+            selectcolor="#0F172A",
+            activebackground="#1E293B",
+            activeforeground="#FFFFFF",
+            font=(UI_FONT, 8, "bold"),
+        ).pack(side="left", padx=(0, 6))
 
         tk.Checkbutton(
             row2,
@@ -1420,7 +2179,7 @@ class StepGuideApp:
             activebackground="#1E293B",
             activeforeground="#FFFFFF",
             font=(UI_FONT, 8, "bold"),
-        ).pack(side="left", padx=(0, 10))
+        ).pack(side="left", padx=(0, 8))
 
         tk.Label(
             row2,
@@ -1552,6 +2311,10 @@ class StepGuideApp:
         """Open the modal QuickAnnotateDialog for immediate step annotation."""
         self._pre_dialog_paused = self.listener.paused
         self.listener.paused = True
+        if self.video_recorder is not None:
+            self.video_recorder.pause()
+        if self.mini_block_anim is not None:
+            self.mini_block_anim.set_paused(True)
         self._update_mini_status()
 
         dlg = QuickAnnotateDialog(
@@ -1569,6 +2332,10 @@ class StepGuideApp:
     def _on_quick_keep(self, step: dict) -> None:
         self.quick_dialog = None
         self.listener.paused = self._pre_dialog_paused
+        if self.video_recorder is not None and not self.listener.paused:
+            self.video_recorder.resume()
+        if self.mini_block_anim is not None:
+            self.mini_block_anim.set_paused(self.listener.paused)
         if self.mini_pause_btn:
             self.mini_pause_btn.config(text="▶ Resume (F10)" if self.listener.paused else "⏸ Pause (F10)")
         self._commit_step(step)
@@ -1576,6 +2343,10 @@ class StepGuideApp:
     def _on_quick_discard(self, step: dict) -> None:
         self.quick_dialog = None
         self.listener.paused = self._pre_dialog_paused
+        if self.video_recorder is not None and not self.listener.paused:
+            self.video_recorder.resume()
+        if self.mini_block_anim is not None:
+            self.mini_block_anim.set_paused(self.listener.paused)
         if self.mini_pause_btn:
             self.mini_pause_btn.config(text="▶ Resume (F10)" if self.listener.paused else "⏸ Pause (F10)")
         raw_path = step.get("raw_path", "")
@@ -1590,6 +2361,10 @@ class StepGuideApp:
     def _commit_step(self, step: dict) -> None:
         self.project["steps"].append(step)
         idx = len(self.project["steps"])
+        if self.video_recorder is not None:
+            mx, my = self._extract_step_coords(step)
+            self.video_recorder.record_step_marker(idx, x=mx, y=my)
+        self.video_segments = None
         self._update_mini_status()
         self._refresh_steps_list()
         self._select_step(idx - 1)
@@ -1721,6 +2496,48 @@ class StepGuideApp:
     def save_current_image_as(self) -> Optional[str]:
         return self.save_current_step_as()
 
+    def open_video_editor(self) -> Optional[VideoEditorDialog]:
+        """Open the Screen-Studio-style Video Speed, Smooth Zoom & Annotation Editor."""
+        has_frames = bool(self.video_meta and self.video_meta.get("frames"))
+        if not self.project["steps"] and not has_frames:
+            messagebox.showinfo(
+                "No Content",
+                "Record a workflow or import screenshots before opening the Video Editor.",
+                parent=self.root,
+            )
+            return None
+
+        if self.video_editor_dialog is not None:
+            try:
+                if self.video_editor_dialog.winfo_exists():
+                    self.video_editor_dialog.lift()
+                    self.video_editor_dialog.focus_force()
+                    return self.video_editor_dialog
+            except tk.TclError:
+                pass
+
+        def _on_segments_changed(segs: list[dict]) -> None:
+            self.video_segments = [dict(s) for s in segs]
+
+        dlg = VideoEditorDialog(
+            parent=self.root,
+            project=self.project,
+            video_meta=self.video_meta,
+            segments=self.video_segments,
+            on_segments_changed=_on_segments_changed,
+            icon_photo=self._app_icon_photo,
+        )
+        self.video_editor_dialog = dlg
+        return dlg
+
+    def _prompt_video_after_save(self) -> None:
+        if messagebox.askyesno(
+            "Create Walkthrough Video?",
+            "Document saved! Would you like to customize speed/zoom/annotations and save a walkthrough video (.mp4)?",
+            parent=self.root,
+        ):
+            self.open_video_editor()
+
     def save_word(self, out_docx: Optional[str] = None) -> Optional[str]:
         if not self.project["steps"]:
             messagebox.showwarning("No Steps", "Please record or import at least one step before saving.")
@@ -1738,17 +2555,20 @@ class StepGuideApp:
                 return None
 
         try:
+            if self.studio_block_anim is not None:
+                self.studio_block_anim.start("busy")
             self.status_var.set("Generating Word document (.docx)...")
             self.root.update_idletasks()
             export_docx(self.project, out_docx, progress_cb=lambda m: self.status_var.set(m))
             self.status_var.set(f"Saved Word document: {out_docx}")
-            if interactive and messagebox.askyesno(
-                "Word Document Saved",
-                f"Saved Word guide:\n\n{out_docx}\n\nOpen it now?",
-            ):
-                _open_file_cross_platform(out_docx)
+            if self.studio_block_anim is not None:
+                self.studio_block_anim.stop()
+            if interactive:
+                self._prompt_video_after_save()
             return out_docx
         except Exception as exc:
+            if self.studio_block_anim is not None:
+                self.studio_block_anim.stop()
             messagebox.showerror("Save Error", f"Failed to save Word document:\n{exc}")
             self.status_var.set("Word save failed.")
             return None
@@ -1770,17 +2590,20 @@ class StepGuideApp:
                 return None
 
         try:
+            if self.studio_block_anim is not None:
+                self.studio_block_anim.start("busy")
             self.status_var.set("Generating PDF document (.pdf)...")
             self.root.update_idletasks()
             export_pdf(self.project, out_pdf, progress_cb=lambda m: self.status_var.set(m))
             self.status_var.set(f"Saved PDF document: {out_pdf}")
-            if interactive and messagebox.askyesno(
-                "PDF Saved",
-                f"Saved PDF guide:\n\n{out_pdf}\n\nOpen it now?",
-            ):
-                _open_file_cross_platform(out_pdf)
+            if self.studio_block_anim is not None:
+                self.studio_block_anim.stop()
+            if interactive:
+                self._prompt_video_after_save()
             return out_pdf
         except Exception as exc:
+            if self.studio_block_anim is not None:
+                self.studio_block_anim.stop()
             messagebox.showerror("Save Error", f"Failed to save PDF:\n{exc}")
             self.status_var.set("PDF save failed.")
             return None
@@ -1841,6 +2664,8 @@ class StepGuideApp:
         out_html = f"{base}.html"
 
         try:
+            if self.studio_block_anim is not None:
+                self.studio_block_anim.start("busy")
             self.status_var.set("Generating DOCX...")
             self.root.update_idletasks()
             export_docx(self.project, out_docx, progress_cb=lambda m: self.status_var.set(m))
@@ -1858,21 +2683,13 @@ class StepGuideApp:
             export_markdown(self.project, out_md)
             export_html(self.project, out_html)
 
+            if self.studio_block_anim is not None:
+                self.studio_block_anim.stop()
             self.status_var.set(f"Exported: {os.path.basename(out_pdf)}, .docx, .pptx, .md, .html")
-            if messagebox.askyesno(
-                "Export Complete",
-                (
-                    "Successfully created:\n\n"
-                    f"• PDF:  {out_pdf}\n"
-                    f"• DOCX: {out_docx}\n"
-                    f"• PPTX: {out_pptx}\n"
-                    f"• MD:   {out_md}\n"
-                    f"• HTML: {out_html}\n\n"
-                    "Open the PDF now?"
-                ),
-            ):
-                _open_file_cross_platform(out_pdf)
+            self._prompt_video_after_save()
         except Exception as exc:
+            if self.studio_block_anim is not None:
+                self.studio_block_anim.stop()
             messagebox.showerror("Export Error", f"Failed to export guide:\n{exc}")
             self.status_var.set("Export failed.")
 
@@ -1882,7 +2699,7 @@ class StepGuideApp:
             return
         try:
             self.root.after(0, lambda: (not self._closing) and fn(*args))
-        except tk.TclError:
+        except (tk.TclError, RuntimeError):
             pass
 
     def _toggle_auto_update(self) -> None:
@@ -1911,13 +2728,15 @@ class StepGuideApp:
     def _update_worker(self, manual: bool) -> None:
         try:
             update_info = check_for_updates(timeout=5.0)
+            if self._closing:
+                return
             if not update_info:
                 if manual:
                     self._post_ui(self._notify_up_to_date)
                 return
 
             ver = update_info.get("version", "latest")
-            if not manual and not self.auto_update_var.get():
+            if not manual and not self._settings.get("auto_update", True):
                 return
             if not manual and self.listener.recording:
                 return
@@ -1929,6 +2748,8 @@ class StepGuideApp:
                 auto_relaunch=True,
                 on_exit=lambda: self._post_ui(self._exit_for_update),
             )
+            if self._closing:
+                return
             if not ok:
                 self._post_ui(self._notify_update_result, ok, msg, manual)
             elif not is_frozen():
@@ -1969,6 +2790,22 @@ class StepGuideApp:
 
     def _on_close(self) -> None:
         self._closing = True
+        if getattr(self, "_startup_update_after_id", None) is not None:
+            try:
+                self.root.after_cancel(self._startup_update_after_id)
+            except (tk.TclError, RuntimeError):
+                pass
+            self._startup_update_after_id = None
+        if self.video_recorder is not None:
+            try:
+                self.video_recorder.stop()
+            except Exception:
+                pass
+            self.video_recorder = None
+        if self.studio_block_anim is not None:
+            self.studio_block_anim.stop()
+        if self.mini_block_anim is not None:
+            self.mini_block_anim.stop()
         self.listener.stop()
         try:
             self.root.destroy()

@@ -62,14 +62,14 @@ jobs:
       - name: Verify syntax and imports (Linux headless Xvfb)
         if: runner.os == 'Linux'
         run: |
-          python -m py_compile version.py updater.py platform_hooks.py capture.py exporter.py app.py build_installer.py
-          xvfb-run -a python -c "import version, updater, capture, platform_hooks, exporter, app; print('Imports OK:', version.__version__)"
+          python -m py_compile version.py updater.py platform_hooks.py capture.py video_engine.py exporter.py app.py build_installer.py
+          xvfb-run -a python -c "import version, updater, capture, platform_hooks, video_engine, exporter, app, imageio_ffmpeg, numpy; print('Imports OK:', version.__version__, 'ffmpeg:', video_engine.get_ffmpeg_exe())"
 
       - name: Verify syntax and imports (Windows / macOS)
         if: runner.os != 'Linux'
         run: |
-          python -m py_compile version.py updater.py platform_hooks.py capture.py exporter.py app.py build_installer.py
-          python -c "import version, updater, capture, platform_hooks, exporter, app; print('Imports OK:', version.__version__)"
+          python -m py_compile version.py updater.py platform_hooks.py capture.py video_engine.py exporter.py app.py build_installer.py
+          python -c "import version, updater, capture, platform_hooks, video_engine, exporter, app, imageio_ffmpeg, numpy; print('Imports OK:', version.__version__, 'ffmpeg:', video_engine.get_ffmpeg_exe())"
 
       - name: Build Windows executable
         if: runner.os == 'Windows'

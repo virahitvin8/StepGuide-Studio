@@ -19,6 +19,7 @@ REQUIRED_FILES = [
     ROOT / "app.py",
     ROOT / "capture.py",
     ROOT / "platform_hooks.py",
+    ROOT / "video_engine.py",
     ROOT / "exporter.py",
     ROOT / "version.py",
     ROOT / "updater.py",

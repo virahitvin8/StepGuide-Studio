@@ -1069,10 +1069,11 @@ def export_html(project: dict, out_html_path: str) -> str:
 
         cards_html.append(
             f"""
-            <section class="step-card">
+            <section class="step-card" id="step-{idx}" data-step="{idx}" style="--step-delay: {min(idx - 1, 10) * 45}ms;">
               <div class="step-header">
                 <span class="step-badge">{idx}</span>
                 <h2>{title}</h2>
+                <span class="step-chip">Step {idx}</span>
               </div>
               {nav_html}
               {desc_html}
@@ -1089,6 +1090,36 @@ def export_html(project: dict, out_html_path: str) -> str:
     obj_block = f'\n    <div class="objective"><strong>Objective:</strong> {objective}</div>' if objective else ""
     sub_block = f'\n      <p class="subtitle">{subtitle}</p>' if subtitle else ""
 
+    speed_buttons = "".join(
+        f'<button type="button" class="speed-btn{" active" if spd == "1" else ""}" data-speed="{spd}">{spd}x</button>'
+        for spd in ("0.5", "1", "1.5", "2", "2.5", "3", "3.5")
+    )
+    step_blocks = "".join(
+        f'<button type="button" class="prog-block" data-jump="{i}" title="Jump to Step {i}">{i}</button>'
+        for i in range(1, len(steps) + 1)
+    )
+    walkthrough_bar = (
+        f"""
+    <div class="walkthrough-bar" id="walkthroughBar" role="region" aria-label="Interactive Walkthrough Controls">
+      <div class="wt-row">
+        <div class="wt-controls">
+          <button type="button" class="wt-btn wt-play" id="wtPlayBtn">&#9654; Play Walkthrough</button>
+          <button type="button" class="wt-btn" id="wtPrevBtn" title="Previous Step">&larr; Prev</button>
+          <button type="button" class="wt-btn" id="wtNextBtn" title="Next Step">Next &rarr;</button>
+          <button type="button" class="wt-btn" id="wtResetBtn" title="Reset">&#8634;</button>
+        </div>
+        <div class="wt-speed" aria-label="Playback Speed">
+          <span class="wt-label">Speed:</span>
+          {speed_buttons}
+        </div>
+        <div class="wt-status" id="wtStatus">Ready &middot; {len(steps)} steps</div>
+      </div>
+      <div class="wt-blocks" id="wtBlocks">{step_blocks}</div>
+    </div>"""
+        if steps
+        else ""
+    )
+
     page = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1096,17 +1127,62 @@ def export_html(project: dict, out_html_path: str) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>{doc_title}</title>
 <style>
-  body {{ font-family: 'Segoe UI', 'DejaVu Sans', Arial, system-ui, -apple-system, sans-serif; background: {palette["html_bg"]}; color: #1e293b; margin: 0; padding: 32px 16px; }}
-  .container {{ max-width: 920px; margin: 0 auto; }}
-  .hero {{ background: #1e293b; color: #fff; padding: 28px 32px; border-radius: 12px; margin-bottom: 18px; }}
-  .hero h1 {{ margin: 0 0 6px; font-size: 26px; }}
+  :root {{
+    --bg-page: {palette["html_bg"]};
+    --bg-card: {palette["html_card_bg"]};
+    --bg-obj: {palette["html_obj_bg"]};
+    --border-card: {palette["html_border"]};
+    --navy: #1e293b;
+    --red: #dc2626;
+    --blue: #2563eb;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{ font-family: 'Segoe UI', 'DejaVu Sans', Arial, system-ui, -apple-system, sans-serif; background: var(--bg-page); color: #1e293b; margin: 0; padding: 28px 16px 48px; }}
+  .container {{ max-width: 940px; margin: 0 auto; }}
+  .hero {{ background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color: #fff; padding: 24px 28px; border-radius: 14px; margin-bottom: 16px; position: relative; overflow: hidden; box-shadow: 0 8px 24px rgba(15,23,42,0.14); }}
+  .hero-top {{ display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; }}
+  .pulse-blocks {{ display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; background: rgba(15,23,42,0.55); border: 1px solid rgba(148,163,184,0.28); border-radius: 8px; }}
+  .pulse-block {{ width: 11px; height: 11px; border-radius: 3px; background: #60a5fa; animation: blockWave 1.4s ease-in-out infinite; }}
+  .pulse-block:nth-child(2) {{ animation-delay: 0.14s; background: #93c5fd; }}
+  .pulse-block:nth-child(3) {{ animation-delay: 0.28s; background: #f87171; }}
+  .pulse-block:nth-child(4) {{ animation-delay: 0.42s; background: #93c5fd; }}
+  .pulse-block:nth-child(5) {{ animation-delay: 0.56s; background: #60a5fa; }}
+  .pulse-text {{ font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #cbd5e1; margin-left: 6px; }}
+  body.is-playing .pulse-block {{ background: #ef4444; animation-duration: 0.75s; }}
+  .hero-shimmer {{ position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: linear-gradient(90deg, rgba(96,165,250,0.15) 0%, #ef4444 45%, #60a5fa 70%, rgba(96,165,250,0.15) 100%); background-size: 220% 100%; animation: blockShimmer 2.4s linear infinite; }}
+  .hero h1 {{ margin: 0 0 6px; font-size: 26px; line-height: 1.25; }}
   .subtitle {{ margin: 0; color: #cbd5e1; font-size: 14px; }}
-  .meta {{ font-size: 13px; color: #334155; font-weight: 600; margin: 0 0 18px 4px; }}
-  .objective {{ background: {palette["html_obj_bg"]}; border: 1px solid {palette["html_border"]}; border-radius: 8px; padding: 14px 18px; margin-bottom: 20px; }}
-  .step-card {{ background: {palette["html_card_bg"]}; border: 1px solid {palette["html_border"]}; border-radius: 12px; padding: 22px 24px; margin-bottom: 20px; box-shadow: 0 2px 6px rgba(15,23,42,0.06); }}
+  .meta {{ font-size: 13px; color: #334155; font-weight: 600; margin: 0 0 16px 4px; }}
+  .objective {{ background: var(--bg-obj); border: 1px solid var(--border-card); border-radius: 10px; padding: 14px 18px; margin-bottom: 18px; }}
+  .walkthrough-bar {{ position: sticky; top: 10px; z-index: 20; background: rgba(30,41,59,0.96); backdrop-filter: blur(8px); color: #f8fafc; border: 1px solid #334155; border-radius: 12px; padding: 12px 14px; margin-bottom: 20px; box-shadow: 0 10px 26px rgba(15,23,42,0.18); }}
+  .wt-row {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }}
+  .wt-controls, .wt-speed {{ display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }}
+  .wt-btn {{ background: #334155; color: #f8fafc; border: 1px solid #475569; border-radius: 7px; padding: 6px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background 0.15s ease, transform 0.12s ease; }}
+  .wt-btn:hover {{ background: #475569; transform: translateY(-1px); }}
+  .wt-play {{ background: var(--red); border-color: #ef4444; }}
+  .wt-play:hover {{ background: #b91c1c; }}
+  .wt-label {{ font-size: 12px; color: #94a3b8; font-weight: 600; margin-right: 2px; }}
+  .speed-btn {{ background: #0f172a; color: #cbd5e1; border: 1px solid #334155; border-radius: 6px; padding: 4px 8px; font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.15s ease; }}
+  .speed-btn:hover {{ border-color: #60a5fa; color: #fff; }}
+  .speed-btn.active {{ background: var(--blue); border-color: #60a5fa; color: #fff; }}
+  .wt-status {{ font-size: 12px; font-weight: 600; color: #cbd5e1; }}
+  .wt-blocks {{ display: flex; gap: 5px; flex-wrap: wrap; margin-top: 10px; }}
+  .prog-block {{ min-width: 28px; height: 22px; padding: 0 6px; border-radius: 5px; border: 1px solid #475569; background: #0f172a; color: #94a3b8; font-size: 11px; font-weight: 700; cursor: pointer; transition: transform 0.18s ease, background 0.18s ease, color 0.18s ease, border-color 0.18s ease; }}
+  .prog-block:hover {{ border-color: #93c5fd; color: #fff; transform: translateY(-1px); }}
+  .prog-block.is-done {{ background: #334155; color: #e2e8f0; border-color: #64748b; }}
+  .prog-block.is-active {{ background: var(--red); color: #fff; border-color: #fca5a5; transform: scale(1.08); animation: blockPop 0.9s ease-in-out infinite; }}
+  .skeleton-bar {{ display: none; height: 10px; border-radius: 6px; margin-bottom: 16px; background: linear-gradient(90deg, #cbd5e1 20%, #f1f5f9 50%, #cbd5e1 80%); background-size: 200% 100%; animation: blockShimmer 1.1s linear infinite; }}
+  body.is-loading .skeleton-bar {{ display: block; }}
+  .step-card {{ background: var(--bg-card); border: 1.5px solid var(--border-card); border-radius: 12px; padding: 22px 24px; margin-bottom: 20px; box-shadow: 0 2px 6px rgba(15,23,42,0.06); transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease, opacity 0.25s ease; animation: blockReveal 0.42s ease both; animation-delay: var(--step-delay, 0ms); cursor: pointer; }}
+  .step-card:hover {{ border-color: #64748b; }}
+  body.is-playing .step-card:not(.is-active) {{ opacity: 0.72; }}
+  .step-card.is-active {{ border-color: var(--red); box-shadow: 0 0 0 3px rgba(220,38,38,0.18), 0 12px 26px rgba(15,23,42,0.12); transform: translateY(-2px); opacity: 1; }}
   .step-header {{ display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }}
-  .step-badge {{ background: #dc2626; color: #fff; font-weight: 700; width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }}
-  .step-header h2 {{ margin: 0; font-size: 18px; color: #0f172a; }}
+  .step-badge {{ background: var(--red); color: #fff; font-weight: 700; width: 32px; height: 32px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; transition: transform 0.2s ease; }}
+  .step-card.is-active .step-badge {{ transform: scale(1.1); }}
+  .step-header h2 {{ margin: 0; font-size: 18px; color: #0f172a; flex: 1; }}
+  .step-chip {{ font-size: 11px; font-weight: 700; color: #475569; background: #e2e8f0; border-radius: 6px; padding: 3px 8px; }}
+  .step-card.is-active .step-chip {{ background: #fee2e2; color: #b91c1c; }}
   .nav-path {{ font-size: 13px; margin-bottom: 8px; color: #334155; }}
   .nav-path code {{ font-family: 'Cascadia Mono', 'DejaVu Sans Mono', Consolas, Menlo, monospace; background: #f1f5f9; padding: 2px 8px; border-radius: 4px; color: #1d4ed8; font-weight: 600; }}
   .desc {{ margin: 0 0 12px; line-height: 1.55; }}
@@ -1114,17 +1190,146 @@ def export_html(project: dict, out_html_path: str) -> str:
   .shot {{ text-align: center; margin-top: 10px; }}
   .shot img {{ max-width: 100%; border: 2px solid #64748b; border-radius: 6px; }}
   .caption {{ font-size: 12.5px; color: #475569; font-style: italic; margin-top: 6px; }}
-  @media print {{ body {{ background: {palette["html_bg"]}; padding: 12px; }} .step-card {{ break-inside: avoid; box-shadow: none; }} }}
+  @keyframes blockWave {{ 0%, 100% {{ transform: translateY(0) scale(1); opacity: 0.65; }} 50% {{ transform: translateY(-4px) scale(1.18); opacity: 1; }} }}
+  @keyframes blockShimmer {{ 0% {{ background-position: 200% 0; }} 100% {{ background-position: -200% 0; }} }}
+  @keyframes blockReveal {{ from {{ opacity: 0; transform: translateY(10px); }} to {{ opacity: 1; transform: translateY(0); }} }}
+  @keyframes blockPop {{ 0%, 100% {{ box-shadow: 0 0 0 0 rgba(220,38,38,0.45); }} 50% {{ box-shadow: 0 0 0 5px rgba(220,38,38,0); }} }}
+  @media print {{
+    body {{ background: var(--bg-page); padding: 12px; }}
+    .walkthrough-bar, .pulse-blocks, .hero-shimmer, .skeleton-bar, .step-chip {{ display: none !important; }}
+    .step-card {{ break-inside: avoid; box-shadow: none; animation: none; opacity: 1 !important; transform: none !important; }}
+  }}
 </style>
 </head>
-<body>
+<body class="is-loading">
   <div class="container">
     <header class="hero">
+      <div class="hero-top">
+        <div class="pulse-blocks" aria-hidden="true">
+          <span class="pulse-block"></span>
+          <span class="pulse-block"></span>
+          <span class="pulse-block"></span>
+          <span class="pulse-block"></span>
+          <span class="pulse-block"></span>
+          <span class="pulse-text" id="pulseLabel">Interactive Guide</span>
+        </div>
+      </div>
       <h1>{doc_title}</h1>{sub_block}
+      <div class="hero-shimmer" aria-hidden="true"></div>
     </header>
     <div class="meta">{" &nbsp;|&nbsp; ".join(meta_items)}</div>{obj_block}
-    {"".join(cards_html)}
+    <div class="skeleton-bar" aria-hidden="true"></div>{walkthrough_bar}
+    <main id="stepsContainer">{"".join(cards_html)}</main>
   </div>
+  <script>
+  (() => {{
+    const cards = Array.from(document.querySelectorAll('.step-card'));
+    const blocks = Array.from(document.querySelectorAll('.prog-block'));
+    const playBtn = document.getElementById('wtPlayBtn');
+    const prevBtn = document.getElementById('wtPrevBtn');
+    const nextBtn = document.getElementById('wtNextBtn');
+    const resetBtn = document.getElementById('wtResetBtn');
+    const statusEl = document.getElementById('wtStatus');
+    const pulseLabel = document.getElementById('pulseLabel');
+    const speedBtns = Array.from(document.querySelectorAll('.speed-btn'));
+
+    setTimeout(() => document.body.classList.remove('is-loading'), 380);
+
+    if (!cards.length) return;
+
+    let activeIdx = 0;
+    let speed = 1;
+    let timer = null;
+    let playing = false;
+
+    function focusStep(idx, scrollIntoView = true) {{
+      activeIdx = Math.max(0, Math.min(cards.length - 1, idx));
+      cards.forEach((card, i) => card.classList.toggle('is-active', i === activeIdx));
+      blocks.forEach((blk, i) => {{
+        blk.classList.toggle('is-active', i === activeIdx);
+        blk.classList.toggle('is-done', i < activeIdx);
+      }});
+      if (statusEl) {{
+        statusEl.textContent = `${{playing ? 'Playing' : 'Focused'}} · Step ${{activeIdx + 1}} / ${{cards.length}} (${{speed}}x)`;
+      }}
+      if (scrollIntoView) {{
+        cards[activeIdx].scrollIntoView({{ behavior: 'smooth', block: 'center' }});
+      }}
+    }}
+
+    function scheduleNext() {{
+      if (timer) clearTimeout(timer);
+      if (!playing) return;
+      const delayMs = Math.round(3200 / speed);
+      timer = setTimeout(() => {{
+        if (activeIdx + 1 < cards.length) {{
+          focusStep(activeIdx + 1, true);
+          scheduleNext();
+        }} else {{
+          stopPlayback();
+        }}
+      }}, delayMs);
+    }}
+
+    function startPlayback() {{
+      playing = true;
+      document.body.classList.add('is-playing');
+      if (playBtn) playBtn.innerHTML = '&#10074;&#10074; Pause';
+      if (pulseLabel) pulseLabel.textContent = `Playing ${{speed}}x`;
+      if (activeIdx >= cards.length - 1) activeIdx = 0;
+      focusStep(activeIdx, true);
+      scheduleNext();
+    }}
+
+    function stopPlayback() {{
+      playing = false;
+      if (timer) {{ clearTimeout(timer); timer = null; }}
+      document.body.classList.remove('is-playing');
+      if (playBtn) playBtn.innerHTML = '&#9654; Play Walkthrough';
+      if (pulseLabel) pulseLabel.textContent = 'Interactive Guide';
+      if (statusEl) statusEl.textContent = `Step ${{activeIdx + 1}} / ${{cards.length}} (${{speed}}x)`;
+    }}
+
+    if (playBtn) playBtn.addEventListener('click', () => (playing ? stopPlayback() : startPlayback()));
+    if (prevBtn) prevBtn.addEventListener('click', () => {{ stopPlayback(); focusStep(activeIdx - 1, true); }});
+    if (nextBtn) nextBtn.addEventListener('click', () => {{ stopPlayback(); focusStep(activeIdx + 1, true); }});
+    if (resetBtn) resetBtn.addEventListener('click', () => {{ stopPlayback(); focusStep(0, true); }});
+
+    speedBtns.forEach((btn) => {{
+      btn.addEventListener('click', () => {{
+        speed = parseFloat(btn.dataset.speed || '1') || 1;
+        speedBtns.forEach((b) => b.classList.toggle('active', b === btn));
+        if (pulseLabel && playing) pulseLabel.textContent = `Playing ${{speed}}x`;
+        if (statusEl) statusEl.textContent = `${{playing ? 'Playing' : 'Ready'}} · Step ${{activeIdx + 1}} / ${{cards.length}} (${{speed}}x)`;
+        if (playing) scheduleNext();
+      }});
+    }});
+
+    blocks.forEach((blk) => {{
+      blk.addEventListener('click', () => {{
+        const target = parseInt(blk.dataset.jump || '1', 10) - 1;
+        stopPlayback();
+        focusStep(target, true);
+      }});
+    }});
+
+    cards.forEach((card, i) => {{
+      card.addEventListener('click', () => {{
+        stopPlayback();
+        focusStep(i, false);
+      }});
+    }});
+
+    document.addEventListener('keydown', (e) => {{
+      if (e.target && ['INPUT', 'TEXTAREA', 'BUTTON'].includes(e.target.tagName)) return;
+      if (e.code === 'Space') {{ e.preventDefault(); playing ? stopPlayback() : startPlayback(); }}
+      else if (e.code === 'ArrowRight') {{ stopPlayback(); focusStep(activeIdx + 1, true); }}
+      else if (e.code === 'ArrowLeft') {{ stopPlayback(); focusStep(activeIdx - 1, true); }}
+    }});
+
+    focusStep(0, false);
+  }})();
+  </script>
 </body>
 </html>"""
     os.makedirs(os.path.dirname(os.path.abspath(out_html_path)), exist_ok=True)

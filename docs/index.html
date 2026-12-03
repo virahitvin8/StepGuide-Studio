@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>StepGuide Studio — Cross-Platform Visual Step Guide &amp; Video Walkthrough Recorder</title>
+<meta name="description" content="Record desktop workflows, annotate clicks immediately, customize video speed and zoom, and export polished PDF, Word, PowerPoint, HTML, Markdown, and MP4 guides on Windows, macOS, and Linux."/>
+<style>
+  :root {
+    --bg: #e2e8f0;
+    --surface: #ffffff;
+    --surface-alt: #f8fafc;
+    --navy: #0f172a;
+    --slate: #1e293b;
+    --muted: #475569;
+    --border: #94a3b8;
+    --red: #dc2626;
+    --blue: #2563eb;
+    --blue-light: #60a5fa;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: 'Segoe UI', 'DejaVu Sans', Arial, system-ui, -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--slate);
+    line-height: 1.55;
+  }
+  a { color: inherit; text-decoration: none; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+
+  /* Top Nav */
+  .topnav {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(15, 23, 42, 0.94);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid #334155;
+    color: #f8fafc;
+  }
+  .topnav-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 20px;
+    max-width: 1100px;
+    margin: 0 auto;
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 11px; font-weight: 800; font-size: 17px; letter-spacing: -0.01em; }
+  .brand svg { width: 32px; height: 32px; flex-shrink: 0; }
+  .nav-links { display: flex; align-items: center; gap: 18px; font-size: 13.5px; font-weight: 600; color: #cbd5e1; }
+  .nav-links a:hover { color: #fff; }
+  .nav-cta {
+    background: var(--red);
+    color: #fff !important;
+    padding: 7px 14px;
+    border-radius: 8px;
+    font-weight: 700;
+    transition: background 0.15s ease, transform 0.15s ease;
+  }
+  .nav-cta:hover { background: #b91c1c; transform: translateY(-1px); }
+
+  /* Hero */
+  .hero-section {
+    background: linear-gradient(145deg, #0f172a 0%, #1e293b 65%, #172554 100%);
+    color: #fff;
+    padding: 46px 0 54px;
+    position: relative;
+    overflow: hidden;
+  }
+  .hero-shimmer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 4px;
+    background: linear-gradient(90deg, rgba(96,165,250,0.2), #ef4444 42%, #60a5fa 68%, rgba(96,165,250,0.2));
+    background-size: 220% 100%;
+    animation: blockShimmer 2.6s linear infinite;
+  }
+  .hero-grid {
+    display: grid;
+    grid-template-columns: 1.12fr 0.88fr;
+    gap: 28px;
+    align-items: center;
+  }
+  @media (max-width: 860px) {
+    .hero-grid { grid-template-columns: 1fr; }
+  }
+  .block-badge-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    border-radius: 9px;
+    margin-bottom: 16px;
+  }
+  .wave-blk {
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    background: var(--blue-light);
+    animation: blockWave 1.4s ease-in-out infinite;
+  }
+  .wave-blk:nth-child(2) { animation-delay: 0.14s; background: #93c5fd; }
+  .wave-blk:nth-child(3) { animation-delay: 0.28s; background: #ef4444; }
+  .wave-blk:nth-child(4) { animation-delay: 0.42s; background: #93c5fd; }
+  .wave-blk:nth-child(5) { animation-delay: 0.56s; background: var(--blue-light); }
+  .block-badge-label { font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #cbd5e1; margin-left: 4px; }
+  .hero-section h1 { margin: 0 0 12px; font-size: clamp(28px, 4vw, 42px); line-height: 1.15; letter-spacing: -0.02em; }
+  .hero-lead { margin: 0 0 22px; color: #cbd5e1; font-size: 16px; max-width: 560px; }
+  .hero-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+  .btn-primary {
+    background: var(--red);
+    color: #fff;
+    padding: 11px 20px;
+    border-radius: 9px;
+    font-weight: 700;
+    font-size: 14.5px;
+    border: 1px solid #ef4444;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    transition: transform 0.15s ease, background 0.15s ease;
+  }
+  .btn-primary:hover { background: #b91c1c; transform: translateY(-2px); }
+  .btn-secondary {
+    background: rgba(255, 255, 255, 0.08);
+    color: #f8fafc;
+    padding: 11px 18px;
+    border-radius: 9px;
+    font-weight: 700;
+    font-size: 14.5px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.15s ease;
+  }
+  .btn-secondary:hover { background: rgba(255, 255, 255, 0.16); transform: translateY(-2px); }
+  .os-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .os-pill {
+    font-size: 12px;
+    font-weight: 700;
+    color: #e2e8f0;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    padding: 4px 10px;
+    border-radius: 6px;
+  }
+
+  /* Animated Pipeline Matrix Card */
+  .matrix-card {
+    background: rgba(15, 23, 42, 0.78);
+    border: 1px solid #334155;
+    border-radius: 14px;
+    padding: 18px;
+    box-shadow: 0 16px 36px rgba(2, 6, 23, 0.38);
+  }
+  .matrix-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 700;
+    color: #94a3b8;
+    margin-bottom: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .matrix-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .m-block {
+    background: #1e293b;
+    border: 1.5px solid #334155;
+    border-radius: 10px;
+    padding: 12px;
+    transition: all 0.25s ease;
+  }
+  .m-block.is-live {
+    border-color: #ef4444;
+    background: rgba(220, 38, 38, 0.14);
+    box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.22);
+    transform: translateY(-2px);
+  }
+  .m-block-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .m-num {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: #334155;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .m-block.is-live .m-num { background: var(--red); }
+  .m-state { font-size: 10.5px; font-weight: 700; color: #94a3b8; }
+  .m-block.is-live .m-state { color: #fca5a5; }
+  .m-title { font-size: 13.5px; font-weight: 700; color: #f8fafc; }
+  .m-sub { font-size: 11.5px; color: #94a3b8; margin-top: 2px; }
+  .skeleton-strip {
+    height: 8px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, #1e293b 15%, #3b82f6 50%, #ef4444 72%, #1e293b 90%);
+    background-size: 220% 100%;
+    animation: blockShimmer 1.8s linear infinite;
+  }
+
+  /* Main Sections */
+  .section { padding: 42px 0 12px; }
+  .section-title { font-size: 25px; margin: 0 0 6px; color: var(--navy); letter-spacing: -0.01em; }
+  .section-sub { margin: 0 0 22px; color: var(--muted); font-size: 15px; }
+
+  /* Interactive Demo Playground */
+  .demo-shell {
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  }
+  .demo-toolbar {
+    background: var(--slate);
+    color: #fff;
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .demo-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .demo-lbl { font-size: 12px; color: #94a3b8; font-weight: 700; margin-right: 4px; }
+  .pill-btn {
+    background: #0f172a;
+    color: #cbd5e1;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .pill-btn:hover { border-color: var(--blue-light); color: #fff; }
+  .pill-btn.active { background: var(--blue); border-color: var(--blue-light); color: #fff; }
+  .demo-play-btn {
+    background: var(--red);
+    color: #fff;
+    border: 1px solid #ef4444;
+    border-radius: 7px;
+    padding: 6px 13px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .demo-play-btn:hover { background: #b91c1c; }
+
+  .demo-body {
+    display: grid;
+    grid-template-columns: 0.9fr 1.1fr;
+    gap: 20px;
+    padding: 20px;
+    background: #f1f5f9;
+  }
+  @media (max-width: 860px) {
+    .demo-body { grid-template-columns: 1fr; }
+  }
+  .demo-steps { display: flex; flex-direction: column; gap: 10px; }
+  .demo-step {
+    background: #fff;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 12px 14px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    display: flex;
+    gap: 11px;
+    align-items: flex-start;
+  }
+  .demo-step.active {
+    border-color: var(--red);
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16);
+    transform: translateX(3px);
+  }
+  .demo-step-num {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: var(--red);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .demo-step h3 { margin: 0 0 3px; font-size: 14.5px; color: var(--navy); }
+  .demo-step p { margin: 0; font-size: 12.5px; color: var(--muted); }
+  .demo-nav { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: #1d4ed8; font-weight: 700; margin-bottom: 3px; }
+
+  /* Simulated Preview Viewport with Zoom */
+  .preview-stage {
+    background: #0f172a;
+    border: 2px solid #475569;
+    border-radius: 12px;
+    overflow: hidden;
+    position: relative;
+    min-height: 280px;
+    display: flex;
+    flex-direction: column;
+  }
+  .preview-viewport {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    background: #e2e8f0;
+    padding: 16px;
+  }
+  .preview-canvas {
+    background: #fff;
+    border: 1px solid #94a3b8;
+    border-radius: 8px;
+    height: 215px;
+    position: relative;
+    transition: transform 0.55s cubic-bezier(0.4, 0, 0.2, 1);
+    transform-origin: 50% 50%;
+    padding: 14px;
+  }
+  .mock-win-bar { display: flex; gap: 6px; margin-bottom: 12px; }
+  .mock-dot { width: 9px; height: 9px; border-radius: 50%; background: #cbd5e1; }
+  .mock-ui-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; height: 150px; }
+  .mock-panel { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; position: relative; }
+  .mock-line { height: 8px; border-radius: 4px; background: #cbd5e1; margin-bottom: 8px; }
+  .mock-line.short { width: 60%; }
+  .mock-highlight-box {
+    position: absolute;
+    border: 3px solid var(--red);
+    background: rgba(220, 38, 38, 0.1);
+    border-radius: 6px;
+    transition: all 0.4s ease;
+  }
+  .mock-badge {
+    position: absolute;
+    top: -12px;
+    left: -12px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--red);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid #fff;
+  }
+  .preview-banner {
+    background: rgba(15, 23, 42, 0.92);
+    color: #f8fafc;
+    padding: 8px 14px;
+    font-size: 12.5px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .format-blocks { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+  .fmt-blk {
+    background: #fff;
+    border: 1px solid #94a3b8;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    font-weight: 800;
+    color: var(--slate);
+  }
+
+  /* Feature Cards Grid */
+  .cards-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+  }
+  @media (max-width: 900px) { .cards-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 600px) { .cards-grid { grid-template-columns: 1fr; } }
+  .feat-card {
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+    transition: transform 0.18s ease, border-color 0.18s ease;
+  }
+  .feat-card:hover { transform: translateY(-3px); border-color: var(--blue); }
+  .feat-chip {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: #fee2e2;
+    color: #b91c1c;
+    margin-bottom: 10px;
+  }
+  .feat-card h3 { margin: 0 0 7px; font-size: 16.5px; color: var(--navy); }
+  .feat-card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+
+  /* Download Grid */
+  .dl-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    margin-bottom: 28px;
+  }
+  @media (max-width: 800px) { .dl-grid { grid-template-columns: 1fr; } }
+  .dl-card {
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-radius: 12px;
+    padding: 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 14px;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  }
+  .dl-card h3 { margin: 0 0 4px; font-size: 18px; color: var(--navy); }
+  .dl-card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+  .dl-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--slate);
+    color: #fff;
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-weight: 700;
+    font-size: 13.5px;
+    transition: background 0.15s ease;
+  }
+  .dl-btn:hover { background: var(--red); }
+
+  footer {
+    margin-top: 40px;
+    background: var(--navy);
+    color: #94a3b8;
+    padding: 24px 0;
+    font-size: 13px;
+  }
+  .footer-inner { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .footer-inner a { color: #e2e8f0; font-weight: 600; }
+
+  @keyframes blockWave {
+    0%, 100% { transform: translateY(0) scale(1); opacity: 0.65; }
+    50% { transform: translateY(-4px) scale(1.18); opacity: 1; }
+  }
+  @keyframes blockShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+</style>
+</head>
+<body>
+  <nav class="topnav">
+    <div class="topnav-inner">
+      <a class="brand" href="#top">
+        <svg viewBox="0 0 256 256" aria-hidden="true">
+          <rect x="12" y="12" width="232" height="232" rx="52" fill="#1E293B" stroke="#475569" stroke-width="6"/>
+          <path d="M56 102 C56 91 65 82 76 82 L90 82 L98 68 C100 64 105 62 110 62 L134 62 C139 62 144 64 146 68 L154 82 L168 82 C179 82 188 91 188 102 L188 164 C188 175 179 184 168 184 L76 184 C65 184 56 175 56 164 Z" fill="#F8FAFC"/>
+          <circle cx="122" cy="132" r="34" fill="#0F172A"/>
+          <circle cx="122" cy="132" r="24" fill="#2563EB"/>
+          <circle cx="192" cy="64" r="34" fill="#DC2626" stroke="#FFFFFF" stroke-width="6"/>
+          <text x="192" y="76" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="34" font-weight="bold" fill="#FFFFFF">1</text>
+        </svg>
+        <span>StepGuide Studio</span>
+      </a>
+      <div class="nav-links">
+        <a href="#demo">Interactive Demo</a>
+        <a href="#features">Features</a>
+        <a href="#downloads">Downloads</a>
+        <a href="https://github.com/virahitvin8/StepGuide-Studio" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-cta" href="https://github.com/virahitvin8/StepGuide-Studio/releases/latest" target="_blank" rel="noopener">Latest Release</a>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero-section" id="top">
+    <div class="wrap hero-grid">
+      <div>
+        <div class="block-badge-bar">
+          <span class="wave-blk"></span>
+          <span class="wave-blk"></span>
+          <span class="wave-blk"></span>
+          <span class="wave-blk"></span>
+          <span class="wave-blk"></span>
+          <span class="block-badge-label" id="heroStageLabel">Modular Capture &amp; Export Engine</span>
+        </div>
+        <h1>Turn Any Desktop Workflow into Visual Guides &amp; Walkthrough Videos</h1>
+        <p class="hero-lead">
+          Capture clicks with Window Lock, annotate immediately, customize per-step video speed and zoom, and export crisp PDF, Word, PowerPoint, HTML, Markdown, and MP4 walkthroughs — on Windows, macOS, and Linux.
+        </p>
+        <div class="hero-actions">
+          <a class="btn-primary" href="https://github.com/virahitvin8/StepGuide-Studio/releases/latest" target="_blank" rel="noopener">Download Latest Release</a>
+          <a class="btn-secondary" href="#demo">Try Interactive Preview</a>
+        </div>
+        <div class="os-pills">
+          <span class="os-pill">Windows .exe</span>
+          <span class="os-pill">macOS .app / .zip</span>
+          <span class="os-pill">Linux x86_64</span>
+          <span class="os-pill">Pure-Python PDF (No LibreOffice Needed)</span>
+        </div>
+      </div>
+
+      <div class="matrix-card" aria-label="Animated Workflow Blocks">
+        <div class="matrix-head">
+          <span>Live Pipeline Blocks</span>
+          <span id="matrixClock">01 / 04</span>
+        </div>
+        <div class="matrix-grid">
+          <div class="m-block is-live" data-stage="0">
+            <div class="m-block-top"><span class="m-num">1</span><span class="m-state">ACTIVE</span></div>
+            <div class="m-title">Window-Locked Capture</div>
+            <div class="m-sub">Click, drag, or F8/F9 hotkey</div>
+          </div>
+          <div class="m-block" data-stage="1">
+            <div class="m-block-top"><span class="m-num">2</span><span class="m-state">READY</span></div>
+            <div class="m-title">Quick Annotate</div>
+            <div class="m-sub">8 tools + instant step save</div>
+          </div>
+          <div class="m-block" data-stage="2">
+            <div class="m-block-top"><span class="m-num">3</span><span class="m-state">READY</span></div>
+            <div class="m-title">Speed &amp; Zoom Editor</div>
+            <div class="m-sub">0.5x–3.5x speed &amp; 2.5x zoom</div>
+          </div>
+          <div class="m-block" data-stage="3">
+            <div class="m-block-top"><span class="m-num">4</span><span class="m-state">READY</span></div>
+            <div class="m-title">Multi-Format Export</div>
+            <div class="m-sub">PDF, DOCX, PPTX, HTML, MP4</div>
+          </div>
+        </div>
+        <div class="skeleton-strip" aria-hidden="true"></div>
+      </div>
+    </div>
+    <div class="hero-shimmer" aria-hidden="true"></div>
+  </header>
+
+  <main class="wrap">
+    <section class="section" id="demo">
+      <h2 class="section-title">Interactive Step-Card &amp; Video Speed/Zoom Demo</h2>
+      <p class="section-sub">Test StepGuide Studio's animated step playback, speed ramping (0.5x–3.5x), and focus zoom right in the browser.</p>
+
+      <div class="demo-shell">
+        <div class="demo-toolbar">
+          <div class="demo-group">
+            <button type="button" class="demo-play-btn" id="demoPlayBtn">&#9654; Play Demo</button>
+            <span class="demo-lbl" style="margin-left:8px;">Speed:</span>
+            <button type="button" class="pill-btn demo-spd" data-spd="0.5">0.5x</button>
+            <button type="button" class="pill-btn demo-spd active" data-spd="1">1x</button>
+            <button type="button" class="pill-btn demo-spd" data-spd="1.5">1.5x</button>
+            <button type="button" class="pill-btn demo-spd" data-spd="2">2x</button>
+            <button type="button" class="pill-btn demo-spd" data-spd="2.5">2.5x</button>
+            <button type="button" class="pill-btn demo-spd" data-spd="3">3x</button>
+            <button type="button" class="pill-btn demo-spd" data-spd="3.5">3.5x</button>
+          </div>
+          <div class="demo-group">
+            <span class="demo-lbl">Zoom:</span>
+            <button type="button" class="pill-btn demo-zoom active" data-zoom="1">1.0x Full</button>
+            <button type="button" class="pill-btn demo-zoom" data-zoom="1.45">1.5x Focus</button>
+            <button type="button" class="pill-btn demo-zoom" data-zoom="1.85">2.0x Detail</button>
+          </div>
+        </div>
+
+        <div class="demo-body">
+          <div class="demo-steps" id="demoSteps">
+            <div class="demo-step active" data-idx="0" data-ox="28%" data-oy="48%" data-box="left:16px;top:46px;width:42%;height:68px;">
+              <span class="demo-step-num">1</span>
+              <div>
+                <h3>Lock Target Application Window</h3>
+                <div class="demo-nav">Recorder Bar &rarr; Lock to Window</div>
+                <p>Ignore accidental tab switches or desktop clicks outside your target app.</p>
+              </div>
+            </div>
+            <div class="demo-step" data-idx="1" data-ox="72%" data-oy="44%" data-box="left:53%;top:42px;width:41%;height:74px;">
+              <span class="demo-step-num">2</span>
+              <div>
+                <h3>Annotate Immediately on Capture</h3>
+                <div class="demo-nav">QuickAnnotateDialog &rarr; Keep &amp; Continue</div>
+                <p>Draw numbered boxes, arrows, callouts, blur, or crop right after each click.</p>
+              </div>
+            </div>
+            <div class="demo-step" data-idx="2" data-ox="50%" data-oy="72%" data-box="left:18%;top:126px;width:64%;height:56px;">
+              <span class="demo-step-num">3</span>
+              <div>
+                <h3>Customize Speed, Zoom &amp; Export</h3>
+                <div class="demo-nav">Export &rarr; PDF / Word / Video (.mp4)</div>
+                <p>Save standalone PDF/DOCX or render zoomed walkthrough MP4 &amp; GIF.</p>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="preview-stage">
+              <div class="preview-viewport">
+                <div class="preview-canvas" id="previewCanvas">
+                  <div class="mock-win-bar">
+                    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+                  </div>
+                  <div class="mock-ui-row">
+                    <div class="mock-panel">
+                      <div class="mock-line"></div>
+                      <div class="mock-line short"></div>
+                      <div class="mock-line"></div>
+                    </div>
+                    <div class="mock-panel">
+                      <div class="mock-line short"></div>
+                      <div class="mock-line"></div>
+                      <div class="mock-line short"></div>
+                    </div>
+                  </div>
+                  <div class="mock-highlight-box" id="mockHighlight" style="left:16px;top:46px;width:42%;height:68px;">
+                    <span class="mock-badge" id="mockBadge">1</span>
+                  </div>
+                </div>
+              </div>
+              <div class="preview-banner">
+                <span id="previewCaption">Step 1: Lock Target Application Window</span>
+                <span id="previewMeta">1x · 1.0x Zoom</span>
+              </div>
+            </div>
+            <div class="format-blocks" aria-label="Supported Export Formats">
+              <span class="fmt-blk">PDF (Pure Python &amp; LibreOffice)</span>
+              <span class="fmt-blk">Word (.docx)</span>
+              <span class="fmt-blk">PowerPoint (.pptx)</span>
+              <span class="fmt-blk">Interactive HTML</span>
+              <span class="fmt-blk">Markdown + Assets</span>
+              <span class="fmt-blk">MP4 / GIF Video</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <h2 class="section-title">Built for Clear Documentation Anywhere</h2>
+      <p class="section-sub">Zero external dependencies required by end users — bundled, self-updating, and theme-consistent.</p>
+      <div class="cards-grid">
+        <article class="feat-card">
+          <span class="feat-chip">Capture</span>
+          <h3>Window Lock &amp; Click Toggle</h3>
+          <p>Lock recording to a single window or toggle click capture live on the floating mini bar so stray window switches never pollute your steps.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-chip">Annotate</span>
+          <h3>8 Instant Markup Tools</h3>
+          <p>Numbered boxes, plain boxes, arrows, badges, text callouts, click rings, privacy blur, and crop — directly in QuickAnnotateDialog or Studio.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-chip">Video</span>
+          <h3>Speed Ramping &amp; Smooth Zoom</h3>
+          <p>Adjust per-step playback speed (0.5x–3.5x), click anywhere to set zoom focus (up to 2.5x cubic ease), and export H.264 MP4 or GIF.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-chip">PDF</span>
+          <h3>Pure-Python PDF Fallback</h3>
+          <p>Uses LibreOffice when installed and automatically renders crisp multi-page grey-card PDFs in pure Python even when LibreOffice is absent.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-chip">Formats</span>
+          <h3>Direct Save or Full Bundle</h3>
+          <p>Save standalone Word (.docx), standalone PDF (.pdf), individual step images, or a complete 5-format documentation bundle in one click.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-chip">Updates</span>
+          <h3>Automatic GitHub Releases</h3>
+          <p>Checks GitHub Releases non-blockingly at launch and applies cross-platform executable updates seamlessly with user preference control.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="downloads">
+      <h2 class="section-title">Cross-Platform Downloads</h2>
+      <p class="section-sub">Pre-built standalone binaries from GitHub Releases for Windows, macOS, and Linux.</p>
+      <div class="dl-grid">
+        <div class="dl-card">
+          <div>
+            <h3>Windows</h3>
+            <p>Standalone <code>StepGuideStudio-windows-x86_64.exe</code> with Win32 window lock and pure-Python PDF export.</p>
+          </div>
+          <a class="dl-btn" href="https://github.com/virahitvin8/StepGuide-Studio/releases/latest" target="_blank" rel="noopener">Download for Windows (.exe)</a>
+        </div>
+        <div class="dl-card">
+          <div>
+            <h3>macOS</h3>
+            <p>Packaged <code>StepGuideStudio-macos.zip</code> (<code>.app</code> bundle) with AppKit/AppleScript window hooks.</p>
+          </div>
+          <a class="dl-btn" href="https://github.com/virahitvin8/StepGuide-Studio/releases/latest" target="_blank" rel="noopener">Download for macOS (.zip)</a>
+        </div>
+        <div class="dl-card">
+          <div>
+            <h3>Linux</h3>
+            <p>Standalone <code>StepGuideStudio-linux-x86_64.tar.gz</code> supporting X11 and Wayland capture fallbacks.</p>
+          </div>
+          <a class="dl-btn" href="https://github.com/virahitvin8/StepGuide-Studio/releases/latest" target="_blank" rel="noopener">Download for Linux (.tar.gz)</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <span>StepGuide Studio &mdash; Cross-Platform Step Guide &amp; Video Walkthrough Recorder</span>
+      <span>
+        <a href="https://github.com/virahitvin8/StepGuide-Studio" target="_blank" rel="noopener">Repository</a>
+        &nbsp;&middot;&nbsp;
+        <a href="https://github.com/virahitvin8/StepGuide-Studio/releases/latest" target="_blank" rel="noopener">Releases</a>
+      </span>
+    </div>
+  </footer>
+
+  <script>
+  (() => {
+    // 1. Animated Hero Pipeline Matrix
+    const matrixBlocks = Array.from(document.querySelectorAll('.m-block'));
+    const matrixClock = document.getElementById('matrixClock');
+    const heroStageLabel = document.getElementById('heroStageLabel');
+    const stageNames = [
+      '01 · Capturing Locked Window',
+      '02 · Instant Step Annotation',
+      '03 · Speed & Zoom Ramping',
+      '04 · Exporting PDF, Word & MP4'
+    ];
+    let stage = 0;
+    setInterval(() => {
+      stage = (stage + 1) % matrixBlocks.length;
+      matrixBlocks.forEach((b, i) => {
+        const live = i === stage;
+        b.classList.toggle('is-live', live);
+        const st = b.querySelector('.m-state');
+        if (st) st.textContent = live ? 'ACTIVE' : (i < stage ? 'DONE' : 'READY');
+      });
+      if (matrixClock) matrixClock.textContent = `0${stage + 1} / 04`;
+      if (heroStageLabel) heroStageLabel.textContent = stageNames[stage];
+    }, 1800);
+
+    // 2. Interactive Demo Playground
+    const steps = Array.from(document.querySelectorAll('.demo-step'));
+    const spdBtns = Array.from(document.querySelectorAll('.demo-spd'));
+    const zoomBtns = Array.from(document.querySelectorAll('.demo-zoom'));
+    const playBtn = document.getElementById('demoPlayBtn');
+    const canvas = document.getElementById('previewCanvas');
+    const highlight = document.getElementById('mockHighlight');
+    const badge = document.getElementById('mockBadge');
+    const caption = document.getElementById('previewCaption');
+    const meta = document.getElementById('previewMeta');
+
+    let curIdx = 0;
+    let spd = 1;
+    let zoom = 1;
+    let playing = false;
+    let demoTimer = null;
+
+    function renderDemo(idx) {
+      curIdx = (idx + steps.length) % steps.length;
+      steps.forEach((el, i) => el.classList.toggle('active', i === curIdx));
+      const active = steps[curIdx];
+      const title = active.querySelector('h3')?.textContent || `Step ${curIdx + 1}`;
+      const ox = active.dataset.ox || '50%';
+      const oy = active.dataset.oy || '50%';
+      const boxStyle = active.dataset.box || '';
+
+      if (highlight && boxStyle) highlight.setAttribute('style', boxStyle);
+      if (badge) badge.textContent = String(curIdx + 1);
+      if (canvas) {
+        canvas.style.transformOrigin = `${ox} ${oy}`;
+        canvas.style.transform = `scale(${zoom})`;
+      }
+      if (caption) caption.textContent = `Step ${curIdx + 1}: ${title}`;
+      if (meta) meta.textContent = `${spd}x · ${zoom.toFixed(1)}x Zoom`;
+    }
+
+    function scheduleDemo() {
+      if (demoTimer) clearTimeout(demoTimer);
+      if (!playing) return;
+      demoTimer = setTimeout(() => {
+        renderDemo(curIdx + 1);
+        scheduleDemo();
+      }, Math.round(2400 / spd));
+    }
+
+    if (playBtn) {
+      playBtn.addEventListener('click', () => {
+        playing = !playing;
+        playBtn.innerHTML = playing ? '&#10074;&#10074; Pause Demo' : '&#9654; Play Demo';
+        if (playing) scheduleDemo();
+        else if (demoTimer) clearTimeout(demoTimer);
+      });
+    }
+
+    steps.forEach((el, i) => {
+      el.addEventListener('click', () => {
+        playing = false;
+        if (demoTimer) clearTimeout(demoTimer);
+        if (playBtn) playBtn.innerHTML = '&#9654; Play Demo';
+        renderDemo(i);
+      });
+    });
+
+    spdBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        spd = parseFloat(btn.dataset.spd || '1') || 1;
+        spdBtns.forEach((b) => b.classList.toggle('active', b === btn));
+        renderDemo(curIdx);
+        if (playing) scheduleDemo();
+      });
+    });
+
+    zoomBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        zoom = parseFloat(btn.dataset.zoom || '1') || 1;
+        zoomBtns.forEach((b) => b.classList.toggle('active', b === btn));
+        renderDemo(curIdx);
+      });
+    });
+
+    renderDemo(0);
+  })();
+  </script>
+</body>
+</html>

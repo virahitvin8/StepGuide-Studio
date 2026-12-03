@@ -27,17 +27,25 @@ for rel_path, dest_dir in [
     if os.path.exists(abs_path):
         datas.append((abs_path, dest_dir))
 
-# Include python-docx / python-pptx default XML template packages
+docs_dir = os.path.join(SPEC_DIR, "docs")
+if os.path.isdir(docs_dir):
+    datas.append((docs_dir, "docs"))
+
+# Include python-docx / python-pptx default XML template packages & ffmpeg binary
 datas += collect_data_files("docx")
 datas += collect_data_files("pptx")
+datas += collect_data_files("imageio_ffmpeg")
 
 hiddenimports = [
     "app",
     "capture",
     "platform_hooks",
+    "video_engine",
     "exporter",
     "version",
     "updater",
+    "numpy",
+    "imageio_ffmpeg",
     "PIL",
     "PIL.Image",
     "PIL.ImageTk",
@@ -58,6 +66,7 @@ hiddenimports = [
 hiddenimports += collect_submodules("pynput")
 hiddenimports += collect_submodules("mss")
 hiddenimports += collect_submodules("fpdf")
+hiddenimports += collect_submodules("imageio_ffmpeg")
 
 if IS_WIN:
     hiddenimports += ["pynput.keyboard._win32", "pynput.mouse._win32"]
