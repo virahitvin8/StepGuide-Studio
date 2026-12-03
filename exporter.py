@@ -39,7 +39,7 @@ LIGHT_AMBER_HEX = "FFF7ED"
 TIP_BG_HEX = "E0E7FF"
 BORDER_HEX = "CBD5E1"
 
-DEFAULT_GUIDE_TITLE = "Step-by-Step Practical Guide"
+DEFAULT_GUIDE_TITLE = "Untitled Guide"
 
 
 def _hex_to_rgb(hex_str: str) -> tuple[int, int, int]:
@@ -73,9 +73,39 @@ def _theme_palette(theme: str) -> dict[str, str]:
     }
 
 
-def _safe_filename(name: str, fallback: str = "Step_Guide") -> str:
+def _safe_filename(name: str, fallback: str = "Untitled_Guide") -> str:
     cleaned = "".join(c if c.isalnum() or c in " -_" else "_" for c in (name or "").strip()).strip()
     return cleaned or fallback
+
+
+def _extract_meta(meta: dict, step_count: int) -> dict:
+    """Normalize project metadata with clean neutral defaults and no empty-field artifacts."""
+    title = (meta.get("title") or "").strip() or DEFAULT_GUIDE_TITLE
+    subtitle = (meta.get("subtitle") or "").strip()
+    objective = (meta.get("objective") or "").strip()
+    author = (meta.get("author") or "").strip()
+    organization = (meta.get("organization") or "").strip()
+    date_str = (meta.get("date") or "").strip() or datetime.now().strftime("%Y-%m-%d")
+    theme = (meta.get("theme") or "grey").strip().lower() or "grey"
+
+    meta_parts: list[str] = []
+    if author:
+        meta_parts.append(f"Author: {author}")
+    if organization:
+        meta_parts.append(organization)
+    meta_parts.append(f"Date: {date_str}")
+    meta_parts.append(f"Total Steps: {step_count}")
+
+    return {
+        "title": title,
+        "subtitle": subtitle,
+        "objective": objective,
+        "author": author,
+        "organization": organization,
+        "date": date_str,
+        "theme": theme,
+        "meta_parts": meta_parts,
+    }
 
 
 def _save_framed_png(
@@ -388,9 +418,10 @@ def export_docx(
     progress_cb: Optional[Callable[[str], None]] = None,
 ) -> str:
     """Build a polished DOCX guide with grey or white theme, red accents, and annotated screenshots."""
-    meta = project.get("meta", {})
+    raw_meta = project.get("meta", {})
     steps = project.get("steps", [])
-    palette = _theme_palette(meta.get("theme", "grey"))
+    meta = _extract_meta(raw_meta, len(steps))
+    palette = _theme_palette(meta["theme"])
     grey_theme = palette["is_grey"] == "1"
     font_name = _office_font_name()
 
@@ -422,13 +453,13 @@ def export_docx(
     tp = bcell.paragraphs[0]
     tp.paragraph_format.space_before = Pt(0)
     tp.paragraph_format.space_after = Pt(4)
-    trun = tp.add_run(meta.get("title") or DEFAULT_GUIDE_TITLE)
+    trun = tp.add_run(meta["title"])
     trun.bold = True
     trun.font.name = font_name
     trun.font.size = Pt(18)
     trun.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
 
-    if meta.get("subtitle"):
+    if meta["subtitle"]:
         sp = bcell.add_paragraph()
         sp.paragraph_format.space_before = Pt(0)
         sp.paragraph_format.space_after = Pt(2)
@@ -437,24 +468,16 @@ def export_docx(
         srun.font.size = Pt(10.5)
         srun.font.color.rgb = RGBColor(0xCB, 0xD5, 0xE1)
 
-    meta_parts = []
-    if meta.get("author"):
-        meta_parts.append(f"Author: {meta['author']}")
-    if meta.get("organization"):
-        meta_parts.append(meta["organization"])
-    meta_parts.append(f"Date: {meta.get('date') or datetime.now().strftime('%Y-%m-%d')}")
-    meta_parts.append(f"Total Steps: {len(steps)}")
-
     mp = doc.add_paragraph()
     mp.paragraph_format.space_before = Pt(6)
     mp.paragraph_format.space_after = Pt(8)
-    mrun = mp.add_run("   |   ".join(meta_parts))
+    mrun = mp.add_run("   |   ".join(meta["meta_parts"]))
     mrun.bold = True
     mrun.font.name = font_name
     mrun.font.size = Pt(9.5)
     mrun.font.color.rgb = RGBColor(0x33, 0x41, 0x55)
 
-    if meta.get("objective"):
+    if meta["objective"]:
         obj_tbl = doc.add_table(rows=1, cols=1)
         obj_tbl.autofit = False
         obj_tbl.columns[0].width = Inches(7.2)
@@ -506,7 +529,7 @@ def export_docx(
             badge_run.font.size = Pt(11.5)
             badge_run.font.color.rgb = RGBColor(0xDC, 0x26, 0x26)
 
-            title_text = step.get("title") or f"Step {idx}"
+            title_text = (step.get("title") or "").strip() or f"Step {idx}"
             title_run = hp.add_run(title_text)
             title_run.bold = True
             title_run.font.name = font_name
@@ -674,9 +697,10 @@ def export_pdf_pure_python(
     progress_cb: Optional[Callable[[str], None]] = None,
 ) -> str:
     """Pure-Python cross-platform PDF generator (works without LibreOffice on Windows/macOS/Linux)."""
-    meta = project.get("meta", {})
+    raw_meta = project.get("meta", {})
     steps = project.get("steps", [])
-    palette = _theme_palette(meta.get("theme", "grey"))
+    meta = _extract_meta(raw_meta, len(steps))
+    palette = _theme_palette(meta["theme"])
     grey_theme = palette["is_grey"] == "1"
 
     sans_paths, mono_paths = _discover_pdf_fonts()
@@ -716,8 +740,8 @@ def export_pdf_pure_python(
     inner_w = content_w - 2 * pad_x
 
     # --- Header Banner ---
-    title_str = encode_sans(meta.get("title") or DEFAULT_GUIDE_TITLE)
-    subtitle_str = encode_sans((meta.get("subtitle") or "").strip())
+    title_str = encode_sans(meta["title"])
+    subtitle_str = encode_sans(meta["subtitle"])
 
     pdf.set_font(sans_family, "B", 17.5)
     title_lines = _measure_lines(pdf, inner_w, 7.2, title_str)
@@ -744,14 +768,7 @@ def export_pdf_pure_python(
     y += banner_h + 3.5
 
     # --- Metadata Line ---
-    meta_parts = []
-    if meta.get("author"):
-        meta_parts.append(f"Author: {meta['author']}")
-    if meta.get("organization"):
-        meta_parts.append(meta["organization"])
-    meta_parts.append(f"Date: {meta.get('date') or datetime.now().strftime('%Y-%m-%d')}")
-    meta_parts.append(f"Total Steps: {len(steps)}")
-    meta_line = encode_sans("   |   ".join(meta_parts))
+    meta_line = encode_sans("   |   ".join(meta["meta_parts"]))
 
     pdf.set_font(sans_family, "B", 9.2)
     meta_lines = _measure_lines(pdf, content_w - 2, 4.6, meta_line)
@@ -761,7 +778,7 @@ def export_pdf_pure_python(
     y += len(meta_lines) * 4.6 + 3.0
 
     # --- Objective Card ---
-    objective_raw = (meta.get("objective") or "").strip()
+    objective_raw = meta["objective"]
     if objective_raw:
         obj_text = encode_sans(f"Objective: {objective_raw}")
         pdf.set_font(sans_family, "B", 10.0)
@@ -796,7 +813,8 @@ def export_pdf_pure_python(
             if progress_cb:
                 progress_cb(f"Rendering PDF step {idx}/{len(steps)}...")
 
-            title_text = encode_sans(step.get("title") or f"Step {idx}")
+            raw_step_title = (step.get("title") or "").strip() or f"Step {idx}"
+            title_text = encode_sans(raw_step_title)
             menu_path = encode_mono((step.get("menu_path") or "").strip())
             desc_text = encode_sans((step.get("description") or "").strip())
             note_text = encode_sans((step.get("note") or "").strip())
@@ -850,7 +868,7 @@ def export_pdf_pure_python(
                     img_w_mm = img_h_mm / aspect
 
                 pdf.set_font(sans_family, "I", 8.5)
-                cap_text = encode_sans(f"Figure {idx}: {step.get('title') or f'Step {idx}'}")
+                cap_text = encode_sans(f"Figure {idx}: {raw_step_title}")
                 cap_lines = _measure_lines(pdf, inner_w, 4.0, cap_text)
                 cap_h = len(cap_lines) * 4.0 + 1.2
 
@@ -972,7 +990,7 @@ def export_pdf_pure_python(
                 pdf.set_xy(margin_x + pad_x, cur_y)
                 pdf.set_font(sans_family, "I", 8.5)
                 pdf.set_text_color(0x47, 0x55, 0x69)
-                pdf.multi_cell(inner_w, 4.0, encode_sans(f"Figure {idx}: {step.get('title') or f'Step {idx}'}"), align="C")
+                pdf.multi_cell(inner_w, 4.0, encode_sans(f"Figure {idx}: {raw_step_title}"), align="C")
                 cur_y += cap_h
 
             if pdf.page_no() == card_start_page:
@@ -1021,13 +1039,14 @@ def export_pdf(
 
 def export_html(project: dict, out_html_path: str) -> str:
     """Export a self-contained themed HTML guide with embedded annotated screenshots."""
-    meta = project.get("meta", {})
+    raw_meta = project.get("meta", {})
     steps = project.get("steps", [])
-    palette = _theme_palette(meta.get("theme", "grey"))
+    meta = _extract_meta(raw_meta, len(steps))
+    palette = _theme_palette(meta["theme"])
 
     cards_html = []
     for idx, step in enumerate(steps, start=1):
-        title = html.escape(step.get("title") or f"Step {idx}")
+        title = html.escape((step.get("title") or "").strip() or f"Step {idx}")
         menu_path = html.escape((step.get("menu_path") or "").strip())
         desc = html.escape((step.get("description") or "").strip()).replace("\n", "<br>")
         note = html.escape((step.get("note") or "").strip()).replace("\n", "<br>")
@@ -1063,16 +1082,12 @@ def export_html(project: dict, out_html_path: str) -> str:
             """
         )
 
-    doc_title = html.escape(meta.get("title") or DEFAULT_GUIDE_TITLE)
-    subtitle = html.escape(meta.get("subtitle") or "")
-    objective = html.escape(meta.get("objective") or "")
-    author = html.escape(meta.get("author") or "")
-    org = html.escape(meta.get("organization") or "")
-    date_str = html.escape(meta.get("date") or datetime.now().strftime("%Y-%m-%d"))
-
-    meta_items = [x for x in [f"Author: {author}" if author else "", org, f"Date: {date_str}", f"{len(steps)} Steps"] if x]
-    obj_block = f'<div class="objective"><strong>Objective:</strong> {objective}</div>' if objective else ""
-    sub_block = f'<p class="subtitle">{subtitle}</p>' if subtitle else ""
+    doc_title = html.escape(meta["title"])
+    subtitle = html.escape(meta["subtitle"])
+    objective = html.escape(meta["objective"])
+    meta_items = [html.escape(item) for item in meta["meta_parts"]]
+    obj_block = f'\n    <div class="objective"><strong>Objective:</strong> {objective}</div>' if objective else ""
+    sub_block = f'\n      <p class="subtitle">{subtitle}</p>' if subtitle else ""
 
     page = f"""<!DOCTYPE html>
 <html lang="en">
@@ -1105,11 +1120,9 @@ def export_html(project: dict, out_html_path: str) -> str:
 <body>
   <div class="container">
     <header class="hero">
-      <h1>{doc_title}</h1>
-      {sub_block}
+      <h1>{doc_title}</h1>{sub_block}
     </header>
-    <div class="meta">{" &nbsp;|&nbsp; ".join(meta_items)}</div>
-    {obj_block}
+    <div class="meta">{" &nbsp;|&nbsp; ".join(meta_items)}</div>{obj_block}
     {"".join(cards_html)}
   </div>
 </body>
@@ -1126,9 +1139,10 @@ def export_html(project: dict, out_html_path: str) -> str:
 
 def export_pptx(project: dict, out_pptx_path: str) -> str:
     """Export a 16:9 PowerPoint deck supporting Grey & White themes, red badges, notes, and screenshots."""
-    meta = project.get("meta", {})
+    raw_meta = project.get("meta", {})
     steps = project.get("steps", [])
-    palette = _theme_palette(meta.get("theme", "grey"))
+    meta = _extract_meta(raw_meta, len(steps))
+    palette = _theme_palette(meta["theme"])
     font_name = _office_font_name()
 
     prs = Presentation()
@@ -1149,39 +1163,32 @@ def export_pptx(project: dict, out_pptx_path: str) -> str:
     tf = tbox.text_frame
     tf.word_wrap = True
     p = tf.paragraphs[0]
-    p.text = meta.get("title") or DEFAULT_GUIDE_TITLE
+    p.text = meta["title"]
     p.font.name = font_name
     p.font.size = PptxPt(36)
     p.font.bold = True
     p.font.color.rgb = PptxRGB(0xFF, 0xFF, 0xFF)
 
-    if meta.get("subtitle"):
+    if meta["subtitle"]:
         sp = tf.add_paragraph()
         sp.text = meta["subtitle"]
+        sp.space_before = PptxPt(8)
         sp.font.name = font_name
         sp.font.size = PptxPt(20)
         sp.font.color.rgb = PptxRGB(0xCB, 0xD5, 0xE1)
 
-    if meta.get("objective"):
+    if meta["objective"]:
         op = tf.add_paragraph()
-        op.text = f"\nObjective: {meta['objective']}"
+        op.text = f"Objective: {meta['objective']}"
+        op.space_before = PptxPt(14)
         op.font.name = font_name
         op.font.size = PptxPt(15)
         op.font.color.rgb = PptxRGB(0xE2, 0xE8, 0xF0)
 
-    title_meta = [
-        x
-        for x in [
-            meta.get("author", "").strip(),
-            meta.get("organization", "").strip(),
-            meta.get("date") or datetime.now().strftime("%Y-%m-%d"),
-            f"{len(steps)} Steps",
-        ]
-        if x
-    ]
-    if title_meta:
+    if meta["meta_parts"]:
         ap = tf.add_paragraph()
-        ap.text = "\n" + "  |  ".join(title_meta)
+        ap.text = "  |  ".join(meta["meta_parts"])
+        ap.space_before = PptxPt(18)
         ap.font.name = font_name
         ap.font.size = PptxPt(13)
         ap.font.color.rgb = PptxRGB(0x94, 0xA3, 0xB8)
@@ -1222,19 +1229,22 @@ def export_pptx(project: dict, out_pptx_path: str) -> str:
             r1.font.color.rgb = PptxRGB(0xDC, 0x26, 0x26)
 
             r2 = hp.add_run()
-            r2.text = step.get("title") or f"Step {idx}"
+            r2.text = (step.get("title") or "").strip() or f"Step {idx}"
             r2.font.name = font_name
             r2.font.size = PptxPt(21)
             r2.font.bold = True
             r2.font.color.rgb = PptxRGB(0x0F, 0x17, 0x2A)
 
             sub_lines = []
-            if step.get("menu_path"):
-                sub_lines.append(f"Navigation: {step['menu_path'].strip()}")
-            if step.get("description"):
-                sub_lines.append(step["description"].strip())
-            if step.get("note"):
-                sub_lines.append(f"Note: {step['note'].strip()}")
+            menu_path = (step.get("menu_path") or "").strip()
+            desc = (step.get("description") or "").strip()
+            note = (step.get("note") or "").strip()
+            if menu_path:
+                sub_lines.append(f"Navigation: {menu_path}")
+            if desc:
+                sub_lines.append(desc)
+            if note:
+                sub_lines.append(f"Note: {note}")
             if sub_lines:
                 dp = htf.add_paragraph()
                 dp.text = "  —  ".join(sub_lines)
@@ -1269,42 +1279,45 @@ def export_pptx(project: dict, out_pptx_path: str) -> str:
 
 def export_markdown(project: dict, out_md_path: str) -> str:
     """Export a clean Markdown guide with an accompanying _assets image folder."""
-    meta = project.get("meta", {})
+    raw_meta = project.get("meta", {})
     steps = project.get("steps", [])
+    meta = _extract_meta(raw_meta, len(steps))
     base = os.path.splitext(out_md_path)[0]
     assets_dir = f"{base}_assets"
     assets_rel = os.path.basename(assets_dir)
     os.makedirs(assets_dir, exist_ok=True)
 
     lines = [
-        f"# {meta.get('title') or DEFAULT_GUIDE_TITLE}",
+        f"# {meta['title']}",
         "",
     ]
-    if meta.get("subtitle"):
+    if meta["subtitle"]:
         lines.append(f"**{meta['subtitle']}**")
         lines.append("")
-    if meta.get("author"):
+    if meta["author"]:
         lines.append(f"- **Author:** {meta['author']}")
-    if meta.get("organization"):
+    if meta["organization"]:
         lines.append(f"- **Organization:** {meta['organization']}")
-    lines.append(f"- **Date:** {meta.get('date') or datetime.now().strftime('%Y-%m-%d')}")
-    lines.append(f"- **Theme:** {meta.get('theme', 'grey').capitalize()}")
-    if meta.get("objective"):
+    lines.append(f"- **Date:** {meta['date']}")
+    if meta["objective"]:
         lines.extend(["", f"> **Objective:** {meta['objective']}"])
     lines.append("")
 
     for idx, step in enumerate(steps, start=1):
-        title = step.get("title") or f"Step {idx}"
+        title = (step.get("title") or "").strip() or f"Step {idx}"
         lines.append(f"## Step {idx}: {title}")
         lines.append("")
-        if step.get("menu_path"):
-            lines.append(f"**Navigation:** `{step['menu_path']}`")
+        menu_path = (step.get("menu_path") or "").strip()
+        if menu_path:
+            lines.append(f"**Navigation:** `{menu_path}`")
             lines.append("")
-        if step.get("description"):
-            lines.append(step["description"].strip())
+        desc = (step.get("description") or "").strip()
+        if desc:
+            lines.append(desc)
             lines.append("")
-        if step.get("note"):
-            lines.append(f"> **Note:** {step['note'].strip()}")
+        note = (step.get("note") or "").strip()
+        if note:
+            lines.append(f"> **Note:** {note}")
             lines.append("")
         raw_path = step.get("raw_path", "")
         if raw_path and os.path.exists(raw_path):

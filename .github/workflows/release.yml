@@ -5,8 +5,6 @@ on:
     branches: [main]
     tags:
       - "v*"
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -22,7 +20,7 @@ jobs:
         include:
           - os: windows-latest
             artifact_name: StepGuideStudio-windows
-            asset_glob: dist/StepGuideStudio.exe
+            asset_glob: dist/StepGuideStudio-windows-x86_64.exe
           - os: macos-latest
             artifact_name: StepGuideStudio-macos
             asset_glob: dist/StepGuideStudio-macos.zip
@@ -40,25 +38,45 @@ jobs:
           python-version: "3.12"
           cache: pip
 
+      - name: Inject CI release version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="1.0.${GITHUB_RUN_NUMBER}"
+          fi
+          VER="$VER" python -c "import os, re, pathlib; p = pathlib.Path('version.py'); v = os.environ['VER']; p.write_text(re.sub(r'^__version__\s*=.*$', f'__version__ = \"{v}\"', p.read_text(encoding='utf-8'), flags=re.M), encoding='utf-8'); print('Injected version:', v)"
+
       - name: Install Linux desktop dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-tk x11-utils scrot
+          sudo apt-get install -y python3-tk x11-utils scrot xvfb
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Verify imports
+      - name: Verify syntax and imports (Linux headless Xvfb)
+        if: runner.os == 'Linux'
         run: |
-          python -c "import capture, platform_hooks, exporter, app; print('Imports OK')"
+          python -m py_compile version.py updater.py platform_hooks.py capture.py exporter.py app.py build_installer.py
+          xvfb-run -a python -c "import version, updater, capture, platform_hooks, exporter, app; print('Imports OK:', version.__version__)"
+
+      - name: Verify syntax and imports (Windows / macOS)
+        if: runner.os != 'Linux'
+        run: |
+          python -m py_compile version.py updater.py platform_hooks.py capture.py exporter.py app.py build_installer.py
+          python -c "import version, updater, capture, platform_hooks, exporter, app; print('Imports OK:', version.__version__)"
 
       - name: Build Windows executable
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           python build_installer.py
+          Copy-Item "dist/StepGuideStudio.exe" "dist/StepGuideStudio-windows-x86_64.exe" -Force
 
       - name: Build macOS .app bundle
         if: runner.os == 'macOS'
@@ -81,10 +99,20 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
 
     steps:
+      - name: Compute release tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v1.0.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${TAG}"
+
       - name: Download all platform artifacts
         uses: actions/download-artifact@v4
         with:
@@ -94,8 +122,11 @@ jobs:
       - name: List release assets
         run: ls -lh release-assets
 
-      - name: Create GitHub Release
+      - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: StepGuide Studio ${{ steps.meta.outputs.tag }}
+          make_latest: true
           generate_release_notes: true
           files: release-assets/*

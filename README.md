@@ -77,14 +77,11 @@ Platform outputs in `dist/`:
 
 ---
 
-## Automated Releases (GitHub Actions)
+## Automated Releases & Self-Updates
 
-The workflow in `.github/workflows/release.yml` automatically builds standalone binaries for **Windows**, **macOS**, and **Linux** on every push/PR and attaches release packages to GitHub Releases whenever a version tag (`v*`, e.g., `v1.0.0`) is pushed:
+The workflow in `.github/workflows/release.yml` automatically builds standalone binaries for **Windows** (`StepGuideStudio-windows-x86_64.exe`), **macOS** (`StepGuideStudio-macos.zip`), and **Linux** (`StepGuideStudio-linux-x86_64.tar.gz`) on every push to `main`, `workflow_dispatch`, or version tag (`v*`), and publishes them to GitHub Releases.
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+StepGuide Studio includes built-in update checking (`updater.py`) that checks GitHub Releases on launch (toggleable in the UI) and updates seamlessly.
 
 ---
 
@@ -96,6 +93,8 @@ StepGuideRecorder/
 ├── capture.py              # Global click/hotkey listener & Pillow annotation renderer
 ├── platform_hooks.py       # Cross-platform active window, window list & screen capture hooks
 ├── exporter.py             # PDF (LibreOffice + pure-Python fallback), DOCX, PPTX, HTML, MD exporters
+├── version.py              # App version & GitHub repository metadata
+├── updater.py              # GitHub Releases auto-updater & binary swapper
 ├── assets/                 # App icons (logo.svg, logo.png, logo.ico)
 ├── StepGuideStudio.spec    # Cross-platform PyInstaller specification
 ├── build_installer.py      # Standalone binary & release archive builder

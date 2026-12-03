@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import tkinter as tk
 from datetime import datetime
@@ -18,6 +19,8 @@ from PIL import Image, ImageTk
 from capture import GlobalStepListener, render_annotated_image
 from exporter import export_docx, export_html, export_markdown, export_pdf, export_pptx
 from platform_hooks import get_active_window_info, list_open_windows
+from updater import check_for_updates, download_and_apply_update, is_frozen
+from version import __version__
 
 
 APP_NAME = "StepGuide Studio"
@@ -57,6 +60,45 @@ COLOR_SWATCHES = [
 
 def _asset_path(filename: str) -> str:
     return os.path.join(ASSETS_DIR, filename)
+
+
+def _settings_file_path() -> str:
+    """Return cross-platform path for user settings JSON."""
+    if sys.platform.startswith("win"):
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        cfg_dir = os.path.join(base, "StepGuideStudio")
+    else:
+        cfg_dir = os.path.join(os.path.expanduser("~"), ".config", "stepguide-studio")
+    try:
+        os.makedirs(cfg_dir, exist_ok=True)
+        return os.path.join(cfg_dir, "settings.json")
+    except OSError:
+        return os.path.join(WORK_ROOT, "settings.json")
+
+
+def _load_user_settings() -> dict:
+    defaults = {"auto_update": True}
+    path = _settings_file_path()
+    if not os.path.exists(path):
+        return defaults
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            loaded = json.load(fh)
+        if isinstance(loaded, dict):
+            defaults.update(loaded)
+    except Exception:
+        pass
+    return defaults
+
+
+def _save_user_settings(settings: dict) -> None:
+    path = _settings_file_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(settings, fh, indent=2)
+    except Exception:
+        pass
 
 
 def _apply_window_icon(win: tk.Misc, icon_photo: Optional[ImageTk.PhotoImage]) -> None:
@@ -596,9 +638,12 @@ class StepGuideApp:
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title(f"{APP_NAME} — Universal Desktop Step Guide Recorder")
+        self.root.title(f"{APP_NAME} v{__version__}")
         self.root.geometry("1360x860")
         self.root.minsize(1120, 680)
+        self._closing = False
+        self._update_in_progress = False
+        self._settings = _load_user_settings()
 
         os.makedirs(PROJECTS_ROOT, exist_ok=True)
         os.makedirs(EXPORTS_ROOT, exist_ok=True)
@@ -614,9 +659,9 @@ class StepGuideApp:
 
         self.project: dict = {
             "meta": {
-                "title": "Step-by-Step Software Guide",
-                "subtitle": "Visual Standard Operating Procedure (SOP)",
-                "objective": "Step-by-step annotated visual guide for any desktop application or browser workflow.",
+                "title": "Untitled Guide",
+                "subtitle": "",
+                "objective": "",
                 "author": "",
                 "organization": "",
                 "date": datetime.now().strftime("%Y-%m-%d"),
@@ -628,6 +673,7 @@ class StepGuideApp:
         self.selected_idx: Optional[int] = None
         self.auto_click_var = tk.BooleanVar(value=True)
         self.annotate_imm_var = tk.BooleanVar(value=True)
+        self.auto_update_var = tk.BooleanVar(value=bool(self._settings.get("auto_update", True)))
         self.theme_var = tk.StringVar(value="grey")
         self._suppress_text_sync = False
 
@@ -658,6 +704,7 @@ class StepGuideApp:
         self.listener.start()
         self._refresh_window_list()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.after(1500, self._schedule_startup_update_check)
 
     def _load_brand_icons(self) -> None:
         logo_png = _asset_path("logo.png")
@@ -1001,10 +1048,10 @@ class StepGuideApp:
         # --- Document Metadata & Theme Tab ---
         self.meta_vars: dict[str, tk.StringVar] = {}
         for key, label in [
-            ("title", "Document Title:"),
-            ("subtitle", "Subtitle / Guide Type:"),
-            ("author", "Author Name:"),
-            ("organization", "Team / Organization:"),
+            ("title", "Title:"),
+            ("subtitle", "Subtitle:"),
+            ("author", "Author:"),
+            ("organization", "Organization:"),
             ("date", "Date:"),
         ]:
             tk.Label(meta_tab, text=label, bg="#F8FAFC", font=(UI_FONT, 9, "bold")).pack(anchor="w")
@@ -1039,12 +1086,13 @@ class StepGuideApp:
             command=self._sync_theme,
         ).pack(anchor="w")
 
-        # Bottom Status Bar
-        self.status_var = tk.StringVar(
-            value="Ready. Click 'Start Recording' (works with any desktop app or browser) or 'Import Screenshots'."
-        )
+        # Bottom Status Bar + Update Controls
+        status_bar = tk.Frame(self.root, bg="#0F172A")
+        status_bar.pack(fill="x", side="bottom")
+
+        self.status_var = tk.StringVar(value="Ready.")
         tk.Label(
-            self.root,
+            status_bar,
             textvariable=self.status_var,
             bg="#0F172A",
             fg="#E2E8F0",
@@ -1052,7 +1100,44 @@ class StepGuideApp:
             padx=12,
             pady=4,
             font=(UI_FONT, 9),
-        ).pack(fill="x", side="bottom")
+        ).pack(side="left", fill="x", expand=True)
+
+        tk.Button(
+            status_bar,
+            text="↻ Check Updates",
+            bg="#1E293B",
+            fg="#E2E8F0",
+            activebackground="#334155",
+            activeforeground="#FFFFFF",
+            font=(UI_FONT, 8, "bold"),
+            relief="flat",
+            padx=8,
+            pady=2,
+            cursor="hand2",
+            command=self.check_updates_now,
+        ).pack(side="right", padx=(4, 8), pady=2)
+
+        tk.Checkbutton(
+            status_bar,
+            text="Auto-update on launch",
+            variable=self.auto_update_var,
+            bg="#0F172A",
+            fg="#CBD5E1",
+            selectcolor="#1E293B",
+            activebackground="#0F172A",
+            activeforeground="#FFFFFF",
+            font=(UI_FONT, 8),
+            command=self._toggle_auto_update,
+        ).pack(side="right", padx=6)
+
+        tk.Label(
+            status_bar,
+            text=f"v{__version__}",
+            bg="#0F172A",
+            fg="#94A3B8",
+            font=(UI_FONT, 8),
+            padx=6,
+        ).pack(side="right")
 
     # ------------------------------------------------------------------ Window Lock & Controls
     def _is_own_window(self, win: dict) -> bool:
@@ -1394,7 +1479,7 @@ class StepGuideApp:
                 {
                     "title": f"Step {idx}",
                     "menu_path": "",
-                    "description": "Describe this step and draw red arrows or numbered boxes on the screenshot.",
+                    "description": "",
                     "note": "",
                     "raw_path": dest,
                     "annotations": [],
@@ -1607,8 +1692,8 @@ class StepGuideApp:
 
     # ------------------------------------------------------------------ Save / Load / Export
     def _safe_guide_filename(self) -> str:
-        default_name = (self.project["meta"].get("title") or "Step_Guide").strip()
-        return "".join(c if c.isalnum() or c in " -_" else "_" for c in default_name).strip() or "Step_Guide"
+        default_name = (self.project["meta"].get("title") or "Untitled_Guide").strip()
+        return "".join(c if c.isalnum() or c in " -_" else "_" for c in default_name).strip() or "Untitled_Guide"
 
     def save_current_step_as(self, out_path: Optional[str] = None) -> Optional[str]:
         step = self._get_selected_step()
@@ -1791,9 +1876,104 @@ class StepGuideApp:
             messagebox.showerror("Export Error", f"Failed to export guide:\n{exc}")
             self.status_var.set("Export failed.")
 
-    def _on_close(self) -> None:
+    # ------------------------------------------------------------------ Auto-Updater
+    def _post_ui(self, fn: Callable[..., None], *args) -> None:
+        if self._closing:
+            return
+        try:
+            self.root.after(0, lambda: (not self._closing) and fn(*args))
+        except tk.TclError:
+            pass
+
+    def _toggle_auto_update(self) -> None:
+        self._settings["auto_update"] = bool(self.auto_update_var.get())
+        _save_user_settings(self._settings)
+        state = "ON" if self._settings["auto_update"] else "OFF"
+        self.status_var.set(f"Auto-update on launch: {state}")
+
+    def _schedule_startup_update_check(self) -> None:
+        if self._closing or not self.auto_update_var.get() or self._update_in_progress:
+            return
+        self._start_update_thread(manual=False)
+
+    def check_updates_now(self) -> None:
+        if self._update_in_progress:
+            self.status_var.set("Update check already in progress...")
+            return
+        self.status_var.set("Checking for updates...")
+        self._start_update_thread(manual=True)
+
+    def _start_update_thread(self, manual: bool) -> None:
+        self._update_in_progress = True
+        thread = threading.Thread(target=self._update_worker, kwargs={"manual": manual}, daemon=True)
+        thread.start()
+
+    def _update_worker(self, manual: bool) -> None:
+        try:
+            update_info = check_for_updates(timeout=5.0)
+            if not update_info:
+                if manual:
+                    self._post_ui(self._notify_up_to_date)
+                return
+
+            ver = update_info.get("version", "latest")
+            if not manual and not self.auto_update_var.get():
+                return
+            if not manual and self.listener.recording:
+                return
+
+            self._post_ui(self.status_var.set, f"Update {ver} found. Downloading...")
+            ok, msg = download_and_apply_update(
+                update_info,
+                progress_cb=lambda m: self._post_ui(self.status_var.set, m),
+                auto_relaunch=True,
+                on_exit=lambda: self._post_ui(self._exit_for_update),
+            )
+            if not ok:
+                self._post_ui(self._notify_update_result, ok, msg, manual)
+            elif not is_frozen():
+                self._post_ui(self._notify_source_update_ready, ver, msg, manual)
+        finally:
+            self._update_in_progress = False
+
+    def _notify_up_to_date(self) -> None:
+        self.status_var.set(f"{APP_NAME} v{__version__} is up to date.")
+        messagebox.showinfo("Up to Date", f"You are running the latest version (v{__version__}).", parent=self.root)
+
+    def _notify_update_result(self, ok: bool, msg: str, manual: bool) -> None:
+        self.status_var.set(msg)
+        if manual and not ok:
+            messagebox.showwarning("Update Check", msg, parent=self.root)
+
+    def _notify_source_update_ready(self, ver: str, msg: str, manual: bool) -> None:
+        self.status_var.set(msg)
+        if manual or not self.project["steps"]:
+            if messagebox.askyesno(
+                "Update Ready",
+                f"Updated to {ver} from GitHub.\n\nRestart {APP_NAME} now?",
+                parent=self.root,
+            ):
+                self._relaunch_source_app()
+
+    def _exit_for_update(self) -> None:
+        self._on_close()
+
+    def _relaunch_source_app(self) -> None:
+        self._closing = True
         self.listener.stop()
-        self.root.destroy()
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+
+    def _on_close(self) -> None:
+        self._closing = True
+        self.listener.stop()
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
 
 
 def main() -> None:

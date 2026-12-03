@@ -20,6 +20,8 @@ REQUIRED_FILES = [
     ROOT / "capture.py",
     ROOT / "platform_hooks.py",
     ROOT / "exporter.py",
+    ROOT / "version.py",
+    ROOT / "updater.py",
     ROOT / "assets" / "logo.png",
     ROOT / "assets" / "logo.ico",
     SPEC_FILE,

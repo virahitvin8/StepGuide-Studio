@@ -9,6 +9,14 @@ SPEC_DIR = os.path.abspath(SPECPATH)
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
+APP_VERSION = "1.0.0"
+_version_file = os.path.join(SPEC_DIR, "version.py")
+if os.path.exists(_version_file):
+    _ns = {}
+    with open(_version_file, "r", encoding="utf-8") as _vf:
+        exec(_vf.read(), _ns)
+    APP_VERSION = str(_ns.get("__version__", APP_VERSION))
+
 datas = []
 for rel_path, dest_dir in [
     (os.path.join("assets", "logo.png"), "assets"),
@@ -28,6 +36,8 @@ hiddenimports = [
     "capture",
     "platform_hooks",
     "exporter",
+    "version",
+    "updater",
     "PIL",
     "PIL.Image",
     "PIL.ImageTk",
@@ -109,10 +119,10 @@ if IS_MAC:
         name="StepGuide Studio.app",
         icon=mac_icon,
         bundle_identifier="io.stepguidestudio.app",
-        version="1.0.0",
+        version=APP_VERSION,
         info_plist={
             "CFBundleDisplayName": "StepGuide Studio",
-            "CFBundleShortVersionString": "1.0.0",
+            "CFBundleShortVersionString": APP_VERSION,
             "NSHighResolutionCapable": True,
             "NSScreenCaptureUsageDescription": (
                 "StepGuide Studio captures screenshots of your workflow to build step-by-step guides."
