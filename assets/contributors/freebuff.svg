@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="152" height="44" viewBox="0 0 152 44" role="img" aria-label="Freebuff">
+  <title>Freebuff</title>
+  <rect x="1" y="1" width="150" height="42" rx="10" fill="#0F172A" stroke="#1E293B" stroke-width="2"/>
+  <g transform="translate(14, 11)">
+    <rect x="0" y="0" width="22" height="6" rx="2" fill="#38BDF8"/>
+    <rect x="0" y="9" width="16" height="6" rx="2" fill="#38BDF8" opacity="0.72"/>
+    <rect x="0" y="18" width="10" height="6" rx="2" fill="#38BDF8" opacity="0.45"/>
+  </g>
+  <text x="47" y="28" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#E2E8F0">Freebuff</text>
+</svg>

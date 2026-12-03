@@ -48,3 +48,14 @@ Thank you for your interest in contributing to **StepGuide Studio**! We welcome 
 2. Make focused commits with clear messages.
 3. Verify your changes locally on your target OS (and headless Xvfb if on Linux).
 4. Open a pull request describing what changed and how you verified it.
+
+## Contributors
+
+Built with a little help from these tools and workflows:
+
+<p>
+  <img src="assets/contributors/freebuff.svg" alt="Freebuff" height="40" />
+  <img src="assets/contributors/claude-code.svg" alt="Claude Code" height="40" />
+  <img src="assets/contributors/antigravity.svg" alt="Antigravity" height="40" />
+  <img src="assets/contributors/vibe-coding.svg" alt="Vibe coding" height="40" />
+</p>

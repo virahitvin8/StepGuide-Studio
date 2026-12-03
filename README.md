@@ -54,3 +54,16 @@ Showing someone how to complete a task on a computer usually means taking dozens
 **[Download for Windows (.exe)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)** · **[Download for macOS (.zip)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)** · **[Download for Linux (.AppImage / .tar.gz)](https://github.com/virahitvin8/StepGuide-Studio/releases/latest)**
 
 </div>
+
+<img src="assets/block_divider.svg" alt="" width="100%" />
+
+## Contributors
+
+Built with a little help from these tools and workflows:
+
+<p>
+  <img src="assets/contributors/freebuff.svg" alt="Freebuff" height="40" />
+  <img src="assets/contributors/claude-code.svg" alt="Claude Code" height="40" />
+  <img src="assets/contributors/antigravity.svg" alt="Antigravity" height="40" />
+  <img src="assets/contributors/vibe-coding.svg" alt="Vibe coding" height="40" />
+</p>
