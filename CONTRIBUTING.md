@@ -51,11 +51,31 @@ Thank you for your interest in contributing to **StepGuide Studio**! We welcome 
 
 ## Contributors
 
+Everyone who built and shipped this repo:
+
+<table>
+  <tr>
+    <td align="center" valign="top">
+      <a href="https://github.com/virahitvin8"><img src="assets/contributors/people/virahitvin8.png" alt="virahitvin8" width="72" height="72" /></a>
+      <br/><b>virahitvin8</b>
+      <br/><sub>Creator &amp; maintainer</sub>
+    </td>
+  </tr>
+</table>
+
 Built with a little help from these tools and workflows:
 
-<p>
-  <img src="assets/contributors/freebuff.svg" alt="Freebuff" height="40" />
-  <img src="assets/contributors/claude-code.svg" alt="Claude Code" height="40" />
-  <img src="assets/contributors/antigravity.svg" alt="Antigravity" height="40" />
-  <img src="assets/contributors/vibe-coding.svg" alt="Vibe coding" height="40" />
-</p>
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="assets/contributors/freebuff.svg" alt="Freebuff" height="40" /></td>
+    <td align="center" valign="top"><img src="assets/contributors/claude-code.svg" alt="Claude Code" height="40" /></td>
+    <td align="center" valign="top"><img src="assets/contributors/antigravity.svg" alt="Antigravity" height="40" /></td>
+    <td align="center" valign="top"><img src="assets/contributors/vibe-coding.svg" alt="Vibe coding" height="40" /></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><sub>Agentic coding for the build,<br/>packaging and CI fixes</sub></td>
+    <td align="center" valign="top"><sub>Code review and debugging<br/>of the release pipeline</sub></td>
+    <td align="center" valign="top"><sub>Pairing on desktop icons<br/>and the cross-OS builds</sub></td>
+    <td align="center" valign="top"><sub>Fast exploratory iteration<br/>on features and docs</sub></td>
+  </tr>
+</table>
