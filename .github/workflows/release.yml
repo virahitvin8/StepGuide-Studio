@@ -54,7 +54,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-tk x11-utils scrot xvfb libfuse2
+          sudo apt-get install -y python3-tk x11-utils scrot xvfb libfuse2 libgl1 libglib2.0-0
 
       - name: Install Python dependencies
         run: |
@@ -64,14 +64,14 @@ jobs:
       - name: Verify syntax and imports (Linux headless Xvfb)
         if: runner.os == 'Linux'
         run: |
-          python -m py_compile version.py updater.py platform_hooks.py capture.py video_engine.py exporter.py app.py build_installer.py
-          xvfb-run -a python -c "import version, updater, capture, platform_hooks, video_engine, exporter, app, imageio_ffmpeg, numpy; print('Imports OK:', version.__version__, 'ffmpeg:', video_engine.get_ffmpeg_exe())"
+          python -m py_compile version.py updater.py platform_hooks.py stylus_engine.py capture.py video_engine.py exporter.py app.py build_installer.py
+          xvfb-run -a python -c "import version, updater, capture, platform_hooks, stylus_engine, video_engine, exporter, app, imageio_ffmpeg, numpy; print('Imports OK:', version.__version__, 'ffmpeg:', video_engine.get_ffmpeg_exe())"
 
       - name: Verify syntax and imports (Windows / macOS)
         if: runner.os != 'Linux'
         run: |
-          python -m py_compile version.py updater.py platform_hooks.py capture.py video_engine.py exporter.py app.py build_installer.py
-          python -c "import version, updater, capture, platform_hooks, video_engine, exporter, app, imageio_ffmpeg, numpy; print('Imports OK:', version.__version__, 'ffmpeg:', video_engine.get_ffmpeg_exe())"
+          python -m py_compile version.py updater.py platform_hooks.py stylus_engine.py capture.py video_engine.py exporter.py app.py build_installer.py
+          python -c "import version, updater, capture, platform_hooks, stylus_engine, video_engine, exporter, app, imageio_ffmpeg, numpy; print('Imports OK:', version.__version__, 'ffmpeg:', video_engine.get_ffmpeg_exe())"
 
       - name: Build Windows executable
         if: runner.os == 'Windows'

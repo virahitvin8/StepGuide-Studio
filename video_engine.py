@@ -15,7 +15,15 @@ from typing import Callable, Optional
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from capture import _draw_arrow, _draw_badge, _draw_callout, _hex_to_rgba, load_font, render_annotated_image
+from capture import (
+    _draw_arrow,
+    _draw_badge,
+    _draw_callout,
+    _hex_to_rgba,
+    load_font,
+    render_annotated_image,
+    render_annotations_onto_overlay,
+)
 from platform_hooks import capture_monitor_at
 
 
@@ -458,6 +466,10 @@ def _scale_annotations(annotations: list[dict], sx: float, sy: float) -> list[di
         for key in ("y", "y1", "y2"):
             if key in copy:
                 copy[key] = int(round(float(copy[key]) * sy))
+        if "points" in copy and isinstance(copy["points"], list):
+            copy["points"] = [[float(pt[0]) * sx, float(pt[1]) * sy] for pt in copy["points"]]
+        if "width" in copy:
+            copy["width"] = max(2, int(round(float(copy["width"]) * min(sx, sy))))
         scaled.append(copy)
     return scaled
 
@@ -483,42 +495,7 @@ def _build_annotation_overlay(step: dict, out_w: int, out_h: int) -> tuple[list[
     blurs = [ann for ann in scaled if ann.get("type") == "blur"]
 
     overlay = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
-    odraw = ImageDraw.Draw(overlay)
-    has_vectors = False
-
-    for ann in scaled:
-        atype = ann.get("type")
-        color = ann.get("color", "#E53935")
-        width = max(2, int(round(int(ann.get("width", 4)) * min(sx, sy))))
-        if atype == "box":
-            has_vectors = True
-            x1, x2 = sorted((int(ann["x1"]), int(ann["x2"])))
-            y1, y2 = sorted((int(ann["y1"]), int(ann["y2"])))
-            odraw.rectangle([x1 - 1, y1 - 1, x2 + 1, y2 + 1], outline="#FFFFFF", width=width + 2)
-            odraw.rectangle([x1, y1, x2, y2], fill=_hex_to_rgba(color, 28), outline=color, width=width)
-            if ann.get("label"):
-                _draw_badge(odraw, max(18, x1), max(18, y1), str(ann["label"]), color, radius=15)
-        elif atype == "click":
-            has_vectors = True
-            cx, cy = int(ann["x"]), int(ann["y"])
-            odraw.ellipse([cx - 22, cy - 22, cx + 22, cy + 22], fill=_hex_to_rgba(color, 44), outline=color, width=3)
-            odraw.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=color, outline="#FFFFFF", width=2)
-            if ann.get("label"):
-                bx = min(out_w - 20, cx + 24)
-                by = max(20, cy - 22)
-                _draw_badge(odraw, bx, by, str(ann["label"]), color, radius=15)
-        elif atype == "arrow":
-            has_vectors = True
-            _draw_arrow(odraw, int(ann["x1"]), int(ann["y1"]), int(ann["x2"]), int(ann["y2"]), color, width)
-        elif atype == "badge":
-            has_vectors = True
-            _draw_badge(odraw, int(ann["x"]), int(ann["y"]), str(ann.get("label", "1")), color, radius=16)
-        elif atype == "callout":
-            text = str(ann.get("text", "")).strip()
-            if text:
-                has_vectors = True
-                _draw_callout(odraw, int(ann["x"]), int(ann["y"]), text, color, out_w, out_h)
-
+    overlay, has_vectors = render_annotations_onto_overlay(overlay, scaled)
     return blurs, (overlay if has_vectors else None)
 
 

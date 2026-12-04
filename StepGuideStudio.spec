@@ -36,6 +36,10 @@ if os.path.isdir(docs_dir):
 datas += collect_data_files("docx")
 datas += collect_data_files("pptx")
 datas += collect_data_files("imageio_ffmpeg")
+try:
+    datas += collect_data_files("rapidocr_onnxruntime")
+except Exception:
+    pass
 
 # python-docx / python-pptx resolve relative '../templates/*.xml' paths against __file__
 # inside docx/parts, pptx/oxml, and pptx/shapes; ensure those dirs exist on disk in frozen builds.
@@ -56,6 +60,7 @@ hiddenimports = [
     "app",
     "capture",
     "platform_hooks",
+    "stylus_engine",
     "video_engine",
     "exporter",
     "version",
@@ -86,6 +91,11 @@ hiddenimports += collect_submodules("pynput")
 hiddenimports += collect_submodules("mss")
 hiddenimports += collect_submodules("fpdf")
 hiddenimports += collect_submodules("imageio_ffmpeg")
+try:
+    hiddenimports += collect_submodules("rapidocr_onnxruntime")
+    hiddenimports += collect_submodules("onnxruntime")
+except Exception:
+    pass
 
 if IS_WIN:
     hiddenimports += ["pynput.keyboard._win32", "pynput.mouse._win32"]

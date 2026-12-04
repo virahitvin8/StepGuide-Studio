@@ -12,6 +12,7 @@ from typing import Callable, Optional
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from pynput import keyboard, mouse
 
+from stylus_engine import composite_with_glow, render_stylus_overlay
 from platform_hooks import (
     _normalize_win_id,
     capture_monitor_at,
@@ -175,10 +176,19 @@ def _draw_badge(draw: ImageDraw.ImageDraw, cx: int, cy: int, label: str, color: 
     draw.text((tx, ty), label, fill="#FFFFFF", font=font)
 
 
-def _draw_callout(draw: ImageDraw.ImageDraw, x: int, y: int, text: str, color: str, img_w: int, img_h: int) -> None:
-    """Draw a rounded callout pill box with readable text."""
-    font = load_font(15)
-    pad_x, pad_y = 12, 8
+def _draw_callout(
+    draw: ImageDraw.ImageDraw,
+    x: int,
+    y: int,
+    text: str,
+    color: str,
+    img_w: int,
+    img_h: int,
+    hello_style: bool = False,
+) -> None:
+    """Draw a smooth rounded callout pill box with readable text."""
+    font = load_font(16 if hello_style else 15)
+    pad_x, pad_y = (14, 9) if hello_style else (12, 8)
     bbox = draw.textbbox((0, 0), text, font=font)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
@@ -188,8 +198,112 @@ def _draw_callout(draw: ImageDraw.ImageDraw, x: int, y: int, text: str, color: s
     y1 = max(6, min(max(6, img_h - box_h - 6), y))
     x2 = x1 + box_w
     y2 = y1 + box_h
-    draw.rounded_rectangle([x1, y1, x2, y2], radius=8, fill=(255, 255, 255, 242), outline=color, width=3)
-    draw.text((x1 + pad_x - bbox[0], y1 + pad_y - bbox[1]), text, fill="#0F172A", font=font)
+    rad = min(16, box_h // 2) if hello_style else 8
+    fill_col = (15, 23, 42, 238) if hello_style else (255, 255, 255, 242)
+    text_col = "#F8FAFC" if hello_style else "#0F172A"
+    draw.rounded_rectangle([x1, y1, x2, y2], radius=rad, fill=fill_col, outline=color, width=3)
+    draw.text((x1 + pad_x - bbox[0], y1 + pad_y - bbox[1]), text, fill=text_col, font=font)
+
+
+def render_annotations_onto_overlay(
+    overlay: Image.Image,
+    annotations: list[dict],
+) -> tuple[Image.Image, bool]:
+    """Render vector/stylus/glow annotations onto an RGBA overlay; returns (overlay, has_vectors)."""
+    img_w, img_h = overlay.size
+    has_vectors = False
+
+    for ann in annotations:
+        atype = ann.get("type")
+        if atype == "blur":
+            continue
+        color = ann.get("color", "#E53935")
+        width = int(ann.get("width", 4))
+        glow = bool(ann.get("glow", False))
+
+        updated = render_stylus_overlay(overlay, ann, _draw_badge)
+        if updated is not None:
+            overlay = updated
+            has_vectors = True
+            continue
+
+        if atype == "box":
+            has_vectors = True
+            x1, x2 = sorted((int(ann["x1"]), int(ann["x2"])))
+            y1, y2 = sorted((int(ann["y1"]), int(ann["y2"])))
+            if glow:
+                rad = min(14, max(4, min(x2 - x1, y2 - y1) // 5))
+                def _draw_box(d: ImageDraw.ImageDraw, is_glow: bool, _x1=x1, _y1=y1, _x2=x2, _y2=y2, _c=color, _w=width, _r=rad) -> None:
+                    if is_glow:
+                        d.rounded_rectangle([_x1, _y1, _x2, _y2], radius=_r, outline=_hex_to_rgba(_c, 195), width=_w + 6)
+                    else:
+                        d.rounded_rectangle([_x1 - 1, _y1 - 1, _x2 + 1, _y2 + 1], radius=_r, outline="#FFFFFF", width=_w + 2)
+                        d.rounded_rectangle([_x1, _y1, _x2, _y2], radius=_r, fill=_hex_to_rgba(_c, 28), outline=_c, width=_w)
+                overlay = composite_with_glow(overlay, _draw_box, color, glow=True, glow_radius=10, shadow=False)
+                if ann.get("label"):
+                    _draw_badge(ImageDraw.Draw(overlay), max(18, x1), max(18, y1), str(ann["label"]), color, radius=15)
+            else:
+                odraw = ImageDraw.Draw(overlay)
+                odraw.rectangle([x1 - 1, y1 - 1, x2 + 1, y2 + 1], outline="#FFFFFF", width=width + 2)
+                odraw.rectangle([x1, y1, x2, y2], fill=_hex_to_rgba(color, 28), outline=color, width=width)
+                if ann.get("label"):
+                    _draw_badge(odraw, max(18, x1), max(18, y1), str(ann["label"]), color, radius=15)
+
+        elif atype == "click":
+            has_vectors = True
+            cx, cy = int(ann["x"]), int(ann["y"])
+            if glow:
+                def _draw_click(d: ImageDraw.ImageDraw, is_glow: bool, _cx=cx, _cy=cy, _c=color) -> None:
+                    if is_glow:
+                        d.ellipse([_cx - 24, _cy - 24, _cx + 24, _cy + 24], outline=_hex_to_rgba(_c, 200), width=6)
+                    else:
+                        d.ellipse([_cx - 22, _cy - 22, _cx + 22, _cy + 22], fill=_hex_to_rgba(_c, 44), outline=_c, width=3)
+                        d.ellipse([_cx - 6, _cy - 6, _cx + 6, _cy + 6], fill=_c, outline="#FFFFFF", width=2)
+                overlay = composite_with_glow(overlay, _draw_click, color, glow=True, glow_radius=10, shadow=False)
+                if ann.get("label"):
+                    bx = min(img_w - 20, cx + 24)
+                    by = max(20, cy - 22)
+                    _draw_badge(ImageDraw.Draw(overlay), bx, by, str(ann["label"]), color, radius=15)
+            else:
+                odraw = ImageDraw.Draw(overlay)
+                odraw.ellipse([cx - 22, cy - 22, cx + 22, cy + 22], fill=_hex_to_rgba(color, 44), outline=color, width=3)
+                odraw.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=color, outline="#FFFFFF", width=2)
+                if ann.get("label"):
+                    bx = min(img_w - 20, cx + 24)
+                    by = max(20, cy - 22)
+                    _draw_badge(odraw, bx, by, str(ann["label"]), color, radius=15)
+
+        elif atype == "arrow":
+            has_vectors = True
+            x1, y1, x2, y2 = int(ann["x1"]), int(ann["y1"]), int(ann["x2"]), int(ann["y2"])
+            if glow:
+                def _draw_arr(d: ImageDraw.ImageDraw, is_glow: bool, _x1=x1, _y1=y1, _x2=x2, _y2=y2, _c=color, _w=width) -> None:
+                    if is_glow:
+                        d.line([(_x1, _y1), (_x2, _y2)], fill=_hex_to_rgba(_c, 195), width=_w + 7)
+                    else:
+                        _draw_arrow(d, _x1, _y1, _x2, _y2, _c, _w)
+                overlay = composite_with_glow(overlay, _draw_arr, color, glow=True, glow_radius=9, shadow=True)
+            else:
+                _draw_arrow(ImageDraw.Draw(overlay), x1, y1, x2, y2, color, width)
+
+        elif atype == "badge":
+            has_vectors = True
+            _draw_badge(ImageDraw.Draw(overlay), int(ann["x"]), int(ann["y"]), str(ann.get("label", "1")), color, radius=16)
+
+        elif atype == "callout":
+            text = str(ann.get("text", "")).strip()
+            if text:
+                has_vectors = True
+                hello_style = ann.get("style") == "hello"
+                cx, cy = int(ann["x"]), int(ann["y"])
+                if glow or hello_style:
+                    def _draw_co(d: ImageDraw.ImageDraw, is_glow: bool, _x=cx, _y=cy, _t=text, _c=color, _hs=hello_style) -> None:
+                        _draw_callout(d, _x, _y, _t, _c, img_w, img_h, hello_style=_hs)
+                    overlay = composite_with_glow(overlay, _draw_co, color, glow=glow, glow_radius=8, shadow=True)
+                else:
+                    _draw_callout(ImageDraw.Draw(overlay), cx, cy, text, color, img_w, img_h, hello_style=False)
+
+    return overlay, has_vectors
 
 
 def render_annotated_image(
@@ -213,41 +327,7 @@ def render_annotated_image(
                 img.paste(patch, (x1, y1))
 
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    odraw = ImageDraw.Draw(overlay)
-
-    for ann in annotations:
-        atype = ann.get("type")
-        color = ann.get("color", "#E53935")
-        width = int(ann.get("width", 4))
-
-        if atype == "box":
-            x1, x2 = sorted((int(ann["x1"]), int(ann["x2"])))
-            y1, y2 = sorted((int(ann["y1"]), int(ann["y2"])))
-            odraw.rectangle([x1 - 1, y1 - 1, x2 + 1, y2 + 1], outline="#FFFFFF", width=width + 2)
-            odraw.rectangle([x1, y1, x2, y2], fill=_hex_to_rgba(color, 28), outline=color, width=width)
-            if ann.get("label"):
-                _draw_badge(odraw, max(18, x1), max(18, y1), str(ann["label"]), color, radius=15)
-
-        elif atype == "click":
-            cx, cy = int(ann["x"]), int(ann["y"])
-            odraw.ellipse([cx - 22, cy - 22, cx + 22, cy + 22], fill=_hex_to_rgba(color, 44), outline=color, width=3)
-            odraw.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=color, outline="#FFFFFF", width=2)
-            if ann.get("label"):
-                bx = min(img.width - 20, cx + 24)
-                by = max(20, cy - 22)
-                _draw_badge(odraw, bx, by, str(ann["label"]), color, radius=15)
-
-        elif atype == "arrow":
-            _draw_arrow(odraw, int(ann["x1"]), int(ann["y1"]), int(ann["x2"]), int(ann["y2"]), color, width)
-
-        elif atype == "badge":
-            _draw_badge(odraw, int(ann["x"]), int(ann["y"]), str(ann.get("label", "1")), color, radius=16)
-
-        elif atype == "callout":
-            text = str(ann.get("text", "")).strip()
-            if text:
-                _draw_callout(odraw, int(ann["x"]), int(ann["y"]), text, color, img.width, img.height)
-
+    overlay, _ = render_annotations_onto_overlay(overlay, annotations)
     composed = Image.alpha_composite(img, overlay).convert("RGB")
 
     if crop and len(crop) == 4:

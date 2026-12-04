@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import queue
 import shutil
@@ -25,6 +26,11 @@ except ImportError:
 from capture import GlobalStepListener, is_window_match, render_annotated_image
 from exporter import export_docx, export_html, export_markdown, export_pdf, export_pptx
 from platform_hooks import _normalize_win_id, get_active_window_info, list_open_windows
+from stylus_engine import (
+    auto_detect_and_mark,
+    recognize_single_stroke,
+    recognize_stroke_group,
+)
 from updater import check_for_updates, download_and_apply_update, is_frozen
 from version import __version__
 from video_engine import (
@@ -58,22 +64,41 @@ EXPORTS_ROOT = os.path.join(WORK_ROOT, "exports")
 UI_FONT = "Segoe UI" if sys.platform.startswith("win") else ("Helvetica Neue" if sys.platform == "darwin" else "DejaVu Sans")
 
 ANNOTATION_TOOLS = [
-    ("#📦 Numbered Box", "numbered_box"),
-    ("📦 Box", "box"),
-    ("↗ Arrow", "arrow"),
-    ("① Number", "badge"),
-    ("💬 Callout", "callout"),
-    ("🎯 Click", "click"),
-    ("🕶 Blur", "blur"),
-    ("✂ Crop", "crop"),
-    ("🔍 Zoom", "zoom"),
+    ("Pen", "stylus"),
+    ("# Box", "numbered_box"),
+    ("Box", "box"),
+    ("Circle", "circle"),
+    ("Shape", "shape"),
+    ("Arrow", "arrow"),
+    ("Cursor", "cursor"),
+    ("Hand", "hand"),
+    ("123", "badge"),
+    ("Text", "callout"),
+    ("Click", "click"),
+    ("Blur", "blur"),
+    ("Crop", "crop"),
+    ("Zoom", "zoom"),
+]
+
+SHAPE_OPTIONS = [
+    ("Rounded Box", "rounded_box"),
+    ("Triangle", "triangle"),
+    ("Diamond", "diamond"),
+    ("Star", "star"),
+    ("Check", "check"),
+    ("Cross", "cross"),
+    ("Line", "line"),
 ]
 
 COLOR_SWATCHES = [
-    ("Red", "#E53935"),
+    ("Coral Red", "#E53935"),
     ("Orange", "#FF5722"),
-    ("Blue", "#1D4ED8"),
+    ("Amber", "#F59E0B"),
     ("Green", "#16A34A"),
+    ("Cyan", "#06B6D4"),
+    ("Blue", "#2563EB"),
+    ("Violet", "#8B5CF6"),
+    ("Pink", "#EC4899"),
 ]
 
 
@@ -358,6 +383,10 @@ class AnnotatedCanvasPane(tk.Frame):
 
         self.current_tool = tk.StringVar(value="numbered_box")
         self.current_color = tk.StringVar(value="#E53935")
+        self.current_shape = tk.StringVar(value="Rounded Box")
+        self.stroke_width_var = tk.StringVar(value="5px")
+        self.glow_var = tk.BooleanVar(value=True)
+        self.smart_pen_var = tk.BooleanVar(value=True)
 
         self._canvas_scale = 1.0
         self._zoom_factor = 1.0
@@ -370,6 +399,13 @@ class AnnotatedCanvasPane(tk.Frame):
         self._tk_photo: Optional[ImageTk.PhotoImage] = None
         self._drag_start: Optional[tuple[float, float]] = None
         self._drag_preview_id: Optional[int] = None
+        self._stylus_canvas_pts: list[tuple[float, float]] = []
+        self._stylus_preview_ids: list[int] = []
+        self._pending_strokes: list[dict] = []
+        self._smart_after_id: Optional[str] = None
+        self._smart_seq = 0
+        self._auto_mark_queue: queue.SimpleQueue = queue.SimpleQueue()
+        self._auto_mark_poll_id: Optional[str] = None
         self._zoom_btn_var = tk.StringVar(value="Fit")
 
         self._build_toolbar(compact=compact)
@@ -398,25 +434,20 @@ class AnnotatedCanvasPane(tk.Frame):
         self.canvas.bind("<MouseWheel>", self._on_mouse_wheel)
         self.canvas.bind("<Button-4>", lambda e: self._on_mouse_wheel_linux(e, 1))
         self.canvas.bind("<Button-5>", lambda e: self._on_mouse_wheel_linux(e, -1))
+        self.bind("<Destroy>", self._on_pane_destroy)
 
     def _build_toolbar(self, compact: bool) -> None:
         bar = tk.Frame(self, bg="#F1F5F9", padx=6, pady=5)
         bar.pack(fill="x")
 
-        if compact:
-            row1 = tk.Frame(bar, bg="#F1F5F9")
-            row1.pack(fill="x", pady=(0, 3))
-            row2 = tk.Frame(bar, bg="#F1F5F9")
-            row2.pack(fill="x")
-            tool_parent = row1
-            ctrl_parent = row2
-        else:
-            tool_parent = bar
-            ctrl_parent = bar
+        row1 = tk.Frame(bar, bg="#F1F5F9")
+        row1.pack(fill="x", pady=(0, 4))
+        row2 = tk.Frame(bar, bg="#F1F5F9")
+        row2.pack(fill="x")
 
         for label, val in ANNOTATION_TOOLS:
             tk.Radiobutton(
-                tool_parent,
+                row1,
                 text=label,
                 variable=self.current_tool,
                 value=val,
@@ -425,15 +456,15 @@ class AnnotatedCanvasPane(tk.Frame):
                 selectcolor="#FEE2E2",
                 fg="#0F172A",
                 font=(UI_FONT, 8 if compact else 9, "bold"),
-                padx=5 if compact else 7,
-                pady=3 if compact else 4,
+                padx=5 if compact else 6,
+                pady=3,
                 relief="groove",
                 cursor="hand2",
-            ).pack(side="left", padx=2)
+            ).pack(side="left", padx=1)
 
         for idx, (_cname, chex) in enumerate(COLOR_SWATCHES):
             tk.Radiobutton(
-                ctrl_parent,
+                row2,
                 text="",
                 variable=self.current_color,
                 value=chex,
@@ -443,15 +474,102 @@ class AnnotatedCanvasPane(tk.Frame):
                 width=2,
                 relief="raised",
                 cursor="hand2",
-            ).pack(side="left", padx=(6 if (idx == 0 and not compact) else 2, 0))
+            ).pack(side="left", padx=(0 if idx == 0 else 2, 0))
 
-        ttk.Button(ctrl_parent, text="↩ Undo", command=self.undo_annotation).pack(side="right", padx=2)
-        ttk.Button(ctrl_parent, text="Reset Crop", command=self.reset_crop).pack(side="right", padx=2)
-        ttk.Button(ctrl_parent, text="Zoom +", width=7, command=self.zoom_in).pack(side="right", padx=2)
-        ttk.Button(ctrl_parent, textvariable=self._zoom_btn_var, width=7, command=self.reset_zoom).pack(side="right", padx=1)
-        ttk.Button(ctrl_parent, text="Zoom -", width=7, command=self.zoom_out).pack(side="right", padx=2)
+        tk.Checkbutton(
+            row2,
+            text="Glow",
+            variable=self.glow_var,
+            bg="#F1F5F9",
+            fg="#0F172A",
+            font=(UI_FONT, 8, "bold"),
+            cursor="hand2",
+        ).pack(side="left", padx=(6, 2))
+
+        tk.Checkbutton(
+            row2,
+            text="Auto-Convert",
+            variable=self.smart_pen_var,
+            bg="#F1F5F9",
+            fg="#0F172A",
+            font=(UI_FONT, 8, "bold"),
+            cursor="hand2",
+        ).pack(side="left", padx=2)
+
+        shape_combo = ttk.Combobox(
+            row2,
+            textvariable=self.current_shape,
+            values=[lbl for lbl, _k in SHAPE_OPTIONS],
+            state="readonly",
+            width=11,
+        )
+        shape_combo.pack(side="left", padx=3)
+        shape_combo.bind("<<ComboboxSelected>>", lambda _e: self.current_tool.set("shape"))
+
+        width_combo = ttk.Combobox(
+            row2,
+            textvariable=self.stroke_width_var,
+            values=["3px", "5px", "8px"],
+            state="readonly",
+            width=4,
+        )
+        width_combo.pack(side="left", padx=2)
+
+        ttk.Button(row2, text="Undo", width=5, command=self.undo_annotation).pack(side="right", padx=2)
+        ttk.Button(row2, text="Reset Crop", command=self.reset_crop).pack(side="right", padx=2)
+        ttk.Button(row2, text="Zoom +", width=6, command=self.zoom_in).pack(side="right", padx=1)
+        ttk.Button(row2, textvariable=self._zoom_btn_var, width=8, command=self.reset_zoom).pack(side="right", padx=1)
+        ttk.Button(row2, text="Zoom -", width=6, command=self.zoom_out).pack(side="right", padx=1)
+        self.auto_mark_btn = tk.Button(
+            row2,
+            text="Auto-Mark",
+            bg="#4F46E5",
+            fg="#FFFFFF",
+            activebackground="#4338CA",
+            activeforeground="#FFFFFF",
+            font=(UI_FONT, 8, "bold"),
+            relief="flat",
+            padx=8,
+            pady=2,
+            cursor="hand2",
+            command=self.run_auto_mark,
+        )
+        self.auto_mark_btn.pack(side="right", padx=(2, 6))
+
+    def _on_pane_destroy(self, _event=None) -> None:
+        self._cancel_smart_timer()
+        if self._auto_mark_poll_id is not None:
+            try:
+                self.after_cancel(self._auto_mark_poll_id)
+            except tk.TclError:
+                pass
+            self._auto_mark_poll_id = None
+
+    def _cancel_smart_timer(self) -> None:
+        if self._smart_after_id is not None:
+            try:
+                self.after_cancel(self._smart_after_id)
+            except tk.TclError:
+                pass
+            self._smart_after_id = None
+
+    def _get_stroke_width(self) -> int:
+        raw = str(self.stroke_width_var.get() or "5px").replace("px", "").strip()
+        try:
+            return max(2, min(14, int(raw)))
+        except ValueError:
+            return 5
+
+    def _get_selected_shape_key(self) -> str:
+        sel = self.current_shape.get()
+        for lbl, key in SHAPE_OPTIONS:
+            if lbl == sel:
+                return key
+        return "rounded_box"
 
     def clear(self) -> None:
+        self._cancel_smart_timer()
+        self._pending_strokes.clear()
         self._tk_photo = None
         self._zoom_factor = 1.0
         self._focus_nx = 0.5
@@ -615,32 +733,58 @@ class AnnotatedCanvasPane(tk.Frame):
             self._focus_nx = max(0.0, min(1.0, cx / disp_w))
             self._focus_ny = max(0.0, min(1.0, cy / disp_h))
 
+    def _clear_drag_previews(self) -> None:
+        if self._drag_preview_id is not None:
+            self.canvas.delete(self._drag_preview_id)
+            self._drag_preview_id = None
+        for item_id in self._stylus_preview_ids:
+            self.canvas.delete(item_id)
+        self._stylus_preview_ids.clear()
+        self._stylus_canvas_pts.clear()
+
     def _on_press(self, event) -> None:
         if self._step_getter() is None:
             return
         cx = self.canvas.canvasx(event.x)
         cy = self.canvas.canvasy(event.y)
         self._update_focus_from_canvas_xy(cx, cy)
-        if self.current_tool.get() == "zoom":
+        tool = self.current_tool.get()
+        if tool == "zoom":
             shift_held = bool(getattr(event, "state", 0) & 0x0001)
             self._zoom_by(1.0 / 1.35 if shift_held else 1.35, event.x, event.y)
             self._drag_start = None
             return
         self._drag_start = (cx, cy)
+        if tool == "stylus":
+            self._stylus_canvas_pts = [(cx, cy)]
+            self._stylus_preview_ids = []
 
     def _on_drag(self, event) -> None:
         if self._drag_start is None:
             return
+        tool = self.current_tool.get()
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
+        color = self.current_color.get() if tool != "blur" else "#64748B"
+
+        if tool == "stylus":
+            if self._stylus_canvas_pts:
+                lx, ly = self._stylus_canvas_pts[-1]
+                if math.hypot(cx - lx, cy - ly) >= 2.0:
+                    w = max(2, int(round(self._get_stroke_width() * min(1.5, max(0.7, self._canvas_scale)))))
+                    seg_id = self.canvas.create_line(
+                        lx, ly, cx, cy, fill=color, width=w, capstyle=tk.ROUND, smooth=True
+                    )
+                    self._stylus_preview_ids.append(seg_id)
+                    self._stylus_canvas_pts.append((cx, cy))
+            return
+
         if self._drag_preview_id is not None:
             self.canvas.delete(self._drag_preview_id)
             self._drag_preview_id = None
 
-        tool = self.current_tool.get()
         x0, y0 = self._drag_start
-        cx = self.canvas.canvasx(event.x)
-        cy = self.canvas.canvasy(event.y)
-        color = self.current_color.get() if tool != "blur" else "#64748B"
-        if tool in ("numbered_box", "box", "blur", "crop"):
+        if tool in ("numbered_box", "box", "blur", "crop", "shape"):
             dash = (4, 4) if tool == "crop" else None
             self._drag_preview_id = self.canvas.create_rectangle(
                 x0,
@@ -651,6 +795,10 @@ class AnnotatedCanvasPane(tk.Frame):
                 width=3,
                 dash=dash,
             )
+        elif tool == "circle":
+            self._drag_preview_id = self.canvas.create_oval(
+                x0, y0, cx, cy, outline=color, width=3
+            )
         elif tool == "arrow":
             self._drag_preview_id = self.canvas.create_line(
                 x0, y0, cx, cy, fill=color, width=3, arrow=tk.LAST
@@ -660,18 +808,182 @@ class AnnotatedCanvasPane(tk.Frame):
         step = self._step_getter()
         if self._drag_start is None or step is None:
             return
-        if self._drag_preview_id is not None:
-            self.canvas.delete(self._drag_preview_id)
-            self._drag_preview_id = None
 
+        tool = self.current_tool.get()
         x0, y0 = self._drag_start
         self._drag_start = None
         cx = self.canvas.canvasx(event.x)
         cy = self.canvas.canvasy(event.y)
         self._update_focus_from_canvas_xy(cx, cy)
+
+        if tool == "stylus":
+            raw_canvas_pts = list(self._stylus_canvas_pts)
+            if not raw_canvas_pts or math.hypot(cx - raw_canvas_pts[-1][0], cy - raw_canvas_pts[-1][1]) >= 1.5:
+                raw_canvas_pts.append((cx, cy))
+            self._clear_drag_previews()
+            raw_pts = [self._canvas_to_raw(px, py) for px, py in raw_canvas_pts]
+            self.apply_stylus_stroke(raw_pts)
+            return
+
+        self._clear_drag_previews()
         rx1, ry1 = self._canvas_to_raw(x0, y0)
         rx2, ry2 = self._canvas_to_raw(cx, cy)
         self.apply_tool_gesture(rx1, ry1, rx2, ry2)
+
+    def apply_stylus_stroke(
+        self,
+        raw_pts: list[tuple[int, int]],
+        flush_now: bool = False,
+    ) -> None:
+        """Add a Hello-style stylus stroke and auto-detect shapes, symbols, or handwritten text."""
+        step = self._step_getter()
+        if step is None or len(raw_pts) < 2:
+            return
+        color = self.current_color.get()
+        width = self._get_stroke_width()
+        glow = bool(self.glow_var.get())
+        anns = step.setdefault("annotations", [])
+
+        self._smart_seq += 1
+        token = self._smart_seq
+        stroke_ann = {
+            "type": "stylus",
+            "points": [[int(p[0]), int(p[1])] for p in raw_pts],
+            "color": color,
+            "width": width,
+            "glow": glow,
+            "_smart_id": token,
+        }
+        anns.append(stroke_ann)
+
+        if not self.smart_pen_var.get():
+            self._cancel_smart_timer()
+            self._pending_strokes.clear()
+            self.render()
+            if self._on_change:
+                self._on_change()
+            return
+
+        # Fast path for clear single-stroke geometric shapes & arrows when not mid-word
+        if not self._pending_strokes:
+            single = recognize_single_stroke(raw_pts, color=color, width=width, glow=glow)
+            if single is not None:
+                is_large_circle = single.get("type") == "circle" and max(
+                    abs(single["x2"] - single["x1"]), abs(single["y2"] - single["y1"])
+                ) >= 48
+                if single.get("type") != "circle" or is_large_circle:
+                    anns[-1] = single
+                    self.render()
+                    if self._on_change:
+                        self._on_change()
+                    return
+
+        # Buffer strokes for 750ms so multi-stroke letters/words or 'X' crosses are captured together
+        self._pending_strokes.append({"token": token, "points": raw_pts, "color": color, "width": width, "glow": glow})
+        self.render()
+        if self._on_change:
+            self._on_change()
+
+        self._cancel_smart_timer()
+        if flush_now:
+            self._flush_smart_strokes()
+        else:
+            self._smart_after_id = self.after(750, self._flush_smart_strokes)
+
+    def _flush_smart_strokes(self) -> None:
+        self._smart_after_id = None
+        if not self._pending_strokes:
+            return
+        batch = list(self._pending_strokes)
+        self._pending_strokes.clear()
+
+        step = self._step_getter()
+        if step is None:
+            return
+        anns = step.get("annotations") or []
+        tokens = {item["token"] for item in batch}
+        matching_indices = [i for i, a in enumerate(anns) if a.get("_smart_id") in tokens]
+        if not matching_indices:
+            return
+
+        last = batch[-1]
+        pts_list = [item["points"] for item in batch]
+        converted = recognize_stroke_group(
+            pts_list,
+            color=last["color"],
+            width=last["width"],
+            glow=last["glow"],
+        )
+        if converted is None:
+            # Keep silky Hello-style stylus ink as-is and strip internal _smart_id marker
+            for idx in matching_indices:
+                anns[idx].pop("_smart_id", None)
+            return
+
+        insert_at = matching_indices[0]
+        for idx in reversed(matching_indices):
+            anns.pop(idx)
+        anns.insert(insert_at, converted)
+        self.render()
+        if self._on_change:
+            self._on_change()
+
+    def run_auto_mark(self) -> None:
+        """Auto-detect UI controls on the current step screenshot and place glowing marks."""
+        step = self._step_getter()
+        if not step:
+            return
+        raw_path = step.get("raw_path", "")
+        if not raw_path or not os.path.exists(raw_path):
+            return
+
+        self.auto_mark_btn.config(state="disabled", text="Scanning...")
+        color = self.current_color.get()
+        glow = bool(self.glow_var.get())
+        existing = list(step.get("annotations") or [])
+        crop = step.get("crop")
+
+        def _worker() -> None:
+            try:
+                marks = auto_detect_and_mark(
+                    raw_path,
+                    existing_annotations=existing,
+                    crop=crop,
+                    color=color,
+                    max_marks=5,
+                    glow=glow,
+                )
+                self._auto_mark_queue.put((step, marks, None))
+            except Exception as exc:
+                self._auto_mark_queue.put((step, [], str(exc)))
+
+        threading.Thread(target=_worker, daemon=True).start()
+        if self._auto_mark_poll_id is None:
+            self._auto_mark_poll_id = self.after(60, self._poll_auto_mark)
+
+    def _poll_auto_mark(self) -> None:
+        self._auto_mark_poll_id = None
+        try:
+            step, marks, err = self._auto_mark_queue.get_nowait()
+        except queue.Empty:
+            self._auto_mark_poll_id = self.after(60, self._poll_auto_mark)
+            return
+
+        try:
+            self.auto_mark_btn.config(state="normal", text="Auto-Mark")
+        except tk.TclError:
+            return
+
+        if err:
+            messagebox.showwarning("Auto-Mark", f"Could not auto-detect controls:\n{err}", parent=self._dialog_parent)
+            return
+        if marks and self._step_getter() is step:
+            step.setdefault("annotations", []).extend(marks)
+            self.render()
+            if self._on_change:
+                self._on_change()
+        elif not marks:
+            messagebox.showinfo("Auto-Mark", "No additional UI controls detected on this screenshot.", parent=self._dialog_parent)
 
     def apply_tool_gesture(self, rx1: int, ry1: int, rx2: int, ry2: int, callout_text: Optional[str] = None) -> None:
         """Apply the currently active annotation tool in raw image coordinates."""
@@ -680,17 +992,43 @@ class AnnotatedCanvasPane(tk.Frame):
             return
         tool = self.current_tool.get()
         color = self.current_color.get()
+        width = self._get_stroke_width()
+        glow = bool(self.glow_var.get())
         anns = step.setdefault("annotations", [])
 
         if tool == "numbered_box" and (abs(rx2 - rx1) > 8 or abs(ry2 - ry1) > 8):
             next_num = sum(1 for a in anns if a.get("label")) + 1
             anns.append(
-                {"type": "box", "x1": rx1, "y1": ry1, "x2": rx2, "y2": ry2, "color": color, "width": 4, "label": str(next_num)}
+                {"type": "box", "x1": rx1, "y1": ry1, "x2": rx2, "y2": ry2, "color": color, "width": width, "glow": glow, "label": str(next_num)}
             )
         elif tool == "box" and (abs(rx2 - rx1) > 8 or abs(ry2 - ry1) > 8):
-            anns.append({"type": "box", "x1": rx1, "y1": ry1, "x2": rx2, "y2": ry2, "color": color, "width": 4})
+            anns.append({"type": "box", "x1": rx1, "y1": ry1, "x2": rx2, "y2": ry2, "color": color, "width": width, "glow": glow})
+        elif tool == "circle" and (abs(rx2 - rx1) > 8 or abs(ry2 - ry1) > 8):
+            anns.append({"type": "circle", "x1": rx1, "y1": ry1, "x2": rx2, "y2": ry2, "color": color, "width": width, "glow": glow})
+        elif tool == "shape" and (abs(rx2 - rx1) > 8 or abs(ry2 - ry1) > 8):
+            anns.append(
+                {
+                    "type": "shape",
+                    "shape": self._get_selected_shape_key(),
+                    "x1": rx1,
+                    "y1": ry1,
+                    "x2": rx2,
+                    "y2": ry2,
+                    "color": color,
+                    "width": width,
+                    "glow": glow,
+                }
+            )
         elif tool == "arrow" and (abs(rx2 - rx1) > 8 or abs(ry2 - ry1) > 8):
-            anns.append({"type": "arrow", "x1": rx1, "y1": ry1, "x2": rx2, "y2": ry2, "color": color, "width": 4})
+            anns.append({"type": "arrow", "x1": rx1, "y1": ry1, "x2": rx2, "y2": ry2, "color": color, "width": width, "glow": glow})
+        elif tool == "cursor":
+            dist = math.hypot(rx2 - rx1, ry2 - ry1)
+            scale = max(0.85, min(2.2, dist / 28.0)) if dist > 12 else 1.15
+            anns.append({"type": "cursor", "x": rx1, "y": ry1, "color": color, "scale": round(scale, 2), "glow": glow})
+        elif tool == "hand":
+            dist = math.hypot(rx2 - rx1, ry2 - ry1)
+            scale = max(0.85, min(2.2, dist / 28.0)) if dist > 12 else 1.15
+            anns.append({"type": "hand", "x": rx1, "y": ry1, "color": color, "scale": round(scale, 2), "glow": glow})
         elif tool == "blur" and (abs(rx2 - rx1) > 8 or abs(ry2 - ry1) > 8):
             anns.append({"type": "blur", "x1": rx1, "y1": ry1, "x2": rx2, "y2": ry2})
         elif tool == "crop" and abs(rx2 - rx1) > 25 and abs(ry2 - ry1) > 25:
@@ -722,15 +1060,17 @@ class AnnotatedCanvasPane(tk.Frame):
                         except tk.TclError:
                             pass
             if text and text.strip():
-                anns.append({"type": "callout", "x": rx2, "y": ry2, "text": text.strip(), "color": color})
+                anns.append({"type": "callout", "x": rx2, "y": ry2, "text": text.strip(), "color": color, "glow": glow, "style": "hello"})
         elif tool == "click":
-            anns.append({"type": "click", "x": rx2, "y": ry2, "label": str(self._step_number_getter()), "color": color})
+            anns.append({"type": "click", "x": rx2, "y": ry2, "label": str(self._step_number_getter()), "color": color, "glow": glow})
 
         self.render()
         if self._on_change:
             self._on_change()
 
     def undo_annotation(self) -> None:
+        self._cancel_smart_timer()
+        self._pending_strokes.clear()
         step = self._step_getter()
         if not step:
             return
@@ -777,17 +1117,17 @@ class QuickAnnotateDialog(tk.Toplevel):
         self._resolved = False
 
         self.title(f"{APP_NAME} — Annotate Step {step_number}")
-        self.geometry("1080x720")
-        self.minsize(880, 580)
+        self.geometry("1160x760")
+        self.minsize(980, 620)
         self.configure(bg="#F8FAFC")
         _apply_window_icon(self, icon_photo)
 
         # Center on screen and keep topmost even when main studio is hidden
         self.update_idletasks()
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        px = max(20, (sw - 1080) // 2)
-        py = max(20, (sh - 720) // 2)
-        self.geometry(f"1080x720+{px}+{py}")
+        px = max(20, (sw - 1160) // 2)
+        py = max(20, (sh - 760) // 2)
+        self.geometry(f"1160x760+{px}+{py}")
         self.attributes("-topmost", True)
 
         self._build_ui()
@@ -968,6 +1308,9 @@ class QuickAnnotateDialog(tk.Toplevel):
     def keep(self) -> None:
         if self._resolved:
             return
+        self.canvas_pane._cancel_smart_timer()
+        if self.canvas_pane._pending_strokes:
+            self.canvas_pane._flush_smart_strokes()
         self._resolved = True
         self._sync_fields_to_step()
         try:

@@ -6,4 +6,5 @@ imageio-ffmpeg>=0.5.1
 python-docx>=1.1.0
 python-pptx>=0.6.23
 fpdf2>=2.7.0
+rapidocr-onnxruntime>=1.2.0
 pyinstaller>=6.0.0
