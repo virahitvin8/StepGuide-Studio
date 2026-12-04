@@ -66,6 +66,7 @@ ANNOTATION_TOOLS = [
     ("🎯 Click", "click"),
     ("🕶 Blur", "blur"),
     ("✂ Crop", "crop"),
+    ("🔍 Zoom", "zoom"),
 ]
 
 COLOR_SWATCHES = [
@@ -338,20 +339,44 @@ class AnnotatedCanvasPane(tk.Frame):
         self.current_color = tk.StringVar(value="#E53935")
 
         self._canvas_scale = 1.0
+        self._zoom_factor = 1.0
+        self._disp_size: tuple[int, int] = (1, 1)
+        self._focus_nx = 0.5
+        self._focus_ny = 0.5
+        self._pending_anchor: Optional[tuple[float, float, float, float]] = None
         self._crop_ox = 0
         self._crop_oy = 0
         self._tk_photo: Optional[ImageTk.PhotoImage] = None
-        self._drag_start: Optional[tuple[int, int]] = None
+        self._drag_start: Optional[tuple[float, float]] = None
         self._drag_preview_id: Optional[int] = None
+        self._zoom_btn_var = tk.StringVar(value="Fit")
 
         self._build_toolbar(compact=compact)
 
-        self.canvas = tk.Canvas(self, bg="#334155", highlightthickness=0, cursor="crosshair")
-        self.canvas.pack(fill="both", expand=True, padx=8, pady=8)
+        canvas_wrap = tk.Frame(self, bg="#334155")
+        canvas_wrap.pack(fill="both", expand=True, padx=8, pady=8)
+        canvas_wrap.rowconfigure(0, weight=1)
+        canvas_wrap.columnconfigure(0, weight=1)
+
+        self.canvas = tk.Canvas(canvas_wrap, bg="#334155", highlightthickness=0, cursor="crosshair")
+        self._vbar = ttk.Scrollbar(canvas_wrap, orient="vertical", command=self.canvas.yview)
+        self._hbar = ttk.Scrollbar(canvas_wrap, orient="horizontal", command=self.canvas.xview)
+        self.canvas.configure(xscrollcommand=self._hbar.set, yscrollcommand=self._vbar.set)
+
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self._vbar.grid(row=0, column=1, sticky="ns")
+        self._hbar.grid(row=1, column=0, sticky="ew")
+
         self.canvas.bind("<Configure>", lambda _e: self.render())
         self.canvas.bind("<ButtonPress-1>", self._on_press)
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
+        self.canvas.bind("<Button-3>", self._on_right_click)
+        self.canvas.bind("<ButtonPress-2>", lambda e: self.canvas.scan_mark(e.x, e.y))
+        self.canvas.bind("<B2-Motion>", lambda e: self.canvas.scan_dragto(e.x, e.y, gain=1))
+        self.canvas.bind("<MouseWheel>", self._on_mouse_wheel)
+        self.canvas.bind("<Button-4>", lambda e: self._on_mouse_wheel_linux(e, 1))
+        self.canvas.bind("<Button-5>", lambda e: self._on_mouse_wheel_linux(e, -1))
 
     def _build_toolbar(self, compact: bool) -> None:
         bar = tk.Frame(self, bg="#F1F5F9", padx=6, pady=5)
@@ -401,18 +426,102 @@ class AnnotatedCanvasPane(tk.Frame):
 
         ttk.Button(ctrl_parent, text="↩ Undo", command=self.undo_annotation).pack(side="right", padx=2)
         ttk.Button(ctrl_parent, text="Reset Crop", command=self.reset_crop).pack(side="right", padx=2)
+        ttk.Button(ctrl_parent, text="Zoom +", width=7, command=self.zoom_in).pack(side="right", padx=2)
+        ttk.Button(ctrl_parent, textvariable=self._zoom_btn_var, width=7, command=self.reset_zoom).pack(side="right", padx=1)
+        ttk.Button(ctrl_parent, text="Zoom -", width=7, command=self.zoom_out).pack(side="right", padx=2)
 
     def clear(self) -> None:
         self._tk_photo = None
+        self._zoom_factor = 1.0
+        self._focus_nx = 0.5
+        self._focus_ny = 0.5
+        self._pending_anchor = None
+        self._zoom_btn_var.set("Fit")
         self.canvas.delete("all")
+        self.canvas.configure(scrollregion=(0, 0, 1, 1))
+
+    def _update_zoom_label(self) -> None:
+        pct = int(round(self._canvas_scale * 100))
+        if abs(self._zoom_factor - 1.0) < 0.01:
+            self._zoom_btn_var.set(f"Fit ({pct}%)")
+        else:
+            self._zoom_btn_var.set(f"{pct}%")
+
+    def _zoom_by(
+        self,
+        factor_mult: float,
+        view_x: Optional[float] = None,
+        view_y: Optional[float] = None,
+    ) -> None:
+        step = self._step_getter()
+        if not step:
+            return
+        new_factor = max(0.25, min(6.0, self._zoom_factor * factor_mult))
+        if abs(new_factor - self._zoom_factor) < 1e-4:
+            return
+        actual_w = max(1, self.canvas.winfo_width())
+        actual_h = max(1, self.canvas.winfo_height())
+        disp_w, disp_h = self._disp_size
+
+        if view_x is not None and view_y is not None and disp_w > 1 and disp_h > 1:
+            cx = self.canvas.canvasx(view_x)
+            cy = self.canvas.canvasy(view_y)
+            nx = max(0.0, min(1.0, cx / disp_w))
+            ny = max(0.0, min(1.0, cy / disp_h))
+            self._focus_nx, self._focus_ny = nx, ny
+            vx, vy = float(view_x), float(view_y)
+        else:
+            nx, ny = self._focus_nx, self._focus_ny
+            vx, vy = actual_w / 2.0, actual_h / 2.0
+
+        self._zoom_factor = new_factor
+        self._pending_anchor = (nx, ny, vx, vy)
+        self.render()
+
+    def zoom_in(self) -> None:
+        self._zoom_by(1.25)
+
+    def zoom_out(self) -> None:
+        self._zoom_by(1.0 / 1.25)
+
+    def reset_zoom(self, render: bool = True) -> None:
+        self._zoom_factor = 1.0
+        self._focus_nx = 0.5
+        self._focus_ny = 0.5
+        self._pending_anchor = None
+        if render:
+            self.render()
+
+    def _on_mouse_wheel(self, event) -> None:
+        delta = getattr(event, "delta", 0)
+        if delta > 0:
+            self._zoom_by(1.2, event.x, event.y)
+        elif delta < 0:
+            self._zoom_by(1.0 / 1.2, event.x, event.y)
+
+    def _on_mouse_wheel_linux(self, event, direction: int) -> None:
+        if direction > 0:
+            self._zoom_by(1.2, event.x, event.y)
+        else:
+            self._zoom_by(1.0 / 1.2, event.x, event.y)
+
+    def _on_right_click(self, event) -> None:
+        if self._step_getter() is None:
+            return
+        if self.current_tool.get() == "zoom":
+            self._zoom_by(1.0 / 1.35, event.x, event.y)
 
     def render(self) -> None:
         self.canvas.delete("all")
         step = self._step_getter()
         if not step:
+            self._disp_size = (1, 1)
+            self.canvas.configure(scrollregion=(0, 0, 1, 1))
             return
         raw_path = step.get("raw_path", "")
         if not raw_path or not os.path.exists(raw_path):
+            self._disp_size = (1, 1)
+            self.canvas.configure(scrollregion=(0, 0, 1, 1))
             return
 
         crop = step.get("crop")
@@ -428,18 +537,43 @@ class AnnotatedCanvasPane(tk.Frame):
             actual_h = self.canvas.winfo_height()
             cw = max(120, actual_w - 16)
             ch = max(120, actual_h - 16)
-            scale = min(cw / rendered.width, ch / rendered.height, 1.0)
+            fit_scale = min(cw / max(1, rendered.width), ch / max(1, rendered.height))
+            scale = max(0.1, fit_scale * self._zoom_factor)
             self._canvas_scale = scale
-            disp_w = max(1, int(rendered.width * scale))
-            disp_h = max(1, int(rendered.height * scale))
+            disp_w = max(1, int(round(rendered.width * scale)))
+            disp_h = max(1, int(round(rendered.height * scale)))
+            self._disp_size = (disp_w, disp_h)
 
             disp_img = rendered.resize((disp_w, disp_h), Image.Resampling.LANCZOS)
             self._tk_photo = ImageTk.PhotoImage(disp_img, master=self.canvas)
             self.canvas.create_image(0, 0, anchor="nw", image=self._tk_photo)
+            self.canvas.configure(scrollregion=(0, 0, disp_w, disp_h))
+            self._update_zoom_label()
+
+            anchor = self._pending_anchor
+            self._pending_anchor = None
+            if anchor is not None and actual_w > 16 and actual_h > 16:
+                nx, ny, vx, vy = anchor
+                if disp_w > actual_w:
+                    x_left = max(0.0, min(float(disp_w - actual_w), nx * disp_w - vx))
+                    self.canvas.xview_moveto(x_left / disp_w)
+                else:
+                    self.canvas.xview_moveto(0.0)
+                if disp_h > actual_h:
+                    y_top = max(0.0, min(float(disp_h - actual_h), ny * disp_h - vy))
+                    self.canvas.yview_moveto(y_top / disp_h)
+                else:
+                    self.canvas.yview_moveto(0.0)
+            elif self._zoom_factor <= 1.01:
+                self.canvas.xview_moveto(0.0)
+                self.canvas.yview_moveto(0.0)
+
             if actual_w <= 16 or actual_h <= 16:
                 self.after(60, self.render)
         except Exception as exc:
             self._tk_photo = None
+            self._disp_size = (1, 1)
+            self.canvas.configure(scrollregion=(0, 0, 1, 1))
             self.canvas.create_text(
                 20,
                 20,
@@ -449,15 +583,29 @@ class AnnotatedCanvasPane(tk.Frame):
                 text=f"Could not render screenshot preview:\n{exc}",
             )
 
-    def _canvas_to_raw(self, cx: int, cy: int) -> tuple[int, int]:
+    def _canvas_to_raw(self, cx: float, cy: float) -> tuple[int, int]:
         rx = int(cx / self._canvas_scale) + self._crop_ox
         ry = int(cy / self._canvas_scale) + self._crop_oy
         return rx, ry
 
+    def _update_focus_from_canvas_xy(self, cx: float, cy: float) -> None:
+        disp_w, disp_h = self._disp_size
+        if disp_w > 1 and disp_h > 1:
+            self._focus_nx = max(0.0, min(1.0, cx / disp_w))
+            self._focus_ny = max(0.0, min(1.0, cy / disp_h))
+
     def _on_press(self, event) -> None:
         if self._step_getter() is None:
             return
-        self._drag_start = (event.x, event.y)
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
+        self._update_focus_from_canvas_xy(cx, cy)
+        if self.current_tool.get() == "zoom":
+            shift_held = bool(getattr(event, "state", 0) & 0x0001)
+            self._zoom_by(1.0 / 1.35 if shift_held else 1.35, event.x, event.y)
+            self._drag_start = None
+            return
+        self._drag_start = (cx, cy)
 
     def _on_drag(self, event) -> None:
         if self._drag_start is None:
@@ -468,21 +616,23 @@ class AnnotatedCanvasPane(tk.Frame):
 
         tool = self.current_tool.get()
         x0, y0 = self._drag_start
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
         color = self.current_color.get() if tool != "blur" else "#64748B"
         if tool in ("numbered_box", "box", "blur", "crop"):
             dash = (4, 4) if tool == "crop" else None
             self._drag_preview_id = self.canvas.create_rectangle(
                 x0,
                 y0,
-                event.x,
-                event.y,
+                cx,
+                cy,
                 outline="#FFFFFF" if tool == "crop" else color,
                 width=3,
                 dash=dash,
             )
         elif tool == "arrow":
             self._drag_preview_id = self.canvas.create_line(
-                x0, y0, event.x, event.y, fill=color, width=3, arrow=tk.LAST
+                x0, y0, cx, cy, fill=color, width=3, arrow=tk.LAST
             )
 
     def _on_release(self, event) -> None:
@@ -495,8 +645,11 @@ class AnnotatedCanvasPane(tk.Frame):
 
         x0, y0 = self._drag_start
         self._drag_start = None
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
+        self._update_focus_from_canvas_xy(cx, cy)
         rx1, ry1 = self._canvas_to_raw(x0, y0)
-        rx2, ry2 = self._canvas_to_raw(event.x, event.y)
+        rx2, ry2 = self._canvas_to_raw(cx, cy)
         self.apply_tool_gesture(rx1, ry1, rx2, ry2)
 
     def apply_tool_gesture(self, rx1: int, ry1: int, rx2: int, ry2: int, callout_text: Optional[str] = None) -> None:
@@ -521,6 +674,10 @@ class AnnotatedCanvasPane(tk.Frame):
             anns.append({"type": "blur", "x1": rx1, "y1": ry1, "x2": rx2, "y2": ry2})
         elif tool == "crop" and abs(rx2 - rx1) > 25 and abs(ry2 - ry1) > 25:
             step["crop"] = [rx1, ry1, rx2, ry2]
+            self._zoom_factor = 1.0
+            self._focus_nx = 0.5
+            self._focus_ny = 0.5
+            self._pending_anchor = None
         elif tool == "badge":
             next_num = sum(1 for a in anns if a.get("label")) + 1
             anns.append({"type": "badge", "x": rx2, "y": ry2, "label": str(next_num), "color": color})
@@ -568,6 +725,10 @@ class AnnotatedCanvasPane(tk.Frame):
         if not step:
             return
         step["crop"] = None
+        self._zoom_factor = 1.0
+        self._focus_nx = 0.5
+        self._focus_ny = 0.5
+        self._pending_anchor = None
         self.render()
         if self._on_change:
             self._on_change()
@@ -2662,6 +2823,7 @@ class StepGuideApp:
 
         self.steps_listbox.selection_clear(0, tk.END)
         self.steps_listbox.selection_set(idx)
+        self.canvas_pane.reset_zoom(render=False)
         self.canvas_pane.render()
 
     def _save_current_step_fields(self) -> None:
