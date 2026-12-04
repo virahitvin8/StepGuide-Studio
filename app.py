@@ -17,6 +17,10 @@ from tkinter import filedialog, messagebox, scrolledtext, simpledialog, ttk
 from typing import Callable, Optional
 
 from PIL import Image, ImageTk
+try:
+    from PIL import _tkinter_finder as _pil_tk_finder  # noqa: F401  # Ensure PyInstaller bundles PIL._tkinter_finder
+except ImportError:
+    _pil_tk_finder = None
 
 from capture import GlobalStepListener, is_window_match, render_annotated_image
 from exporter import export_docx, export_html, export_markdown, export_pdf, export_pptx
@@ -418,17 +422,32 @@ class AnnotatedCanvasPane(tk.Frame):
         else:
             self._crop_ox, self._crop_oy = 0, 0
 
-        rendered = render_annotated_image(raw_path, step.get("annotations", []), crop=crop)
-        cw = max(120, self.canvas.winfo_width() - 16)
-        ch = max(120, self.canvas.winfo_height() - 16)
-        scale = min(cw / rendered.width, ch / rendered.height, 1.0)
-        self._canvas_scale = scale
-        disp_w = max(1, int(rendered.width * scale))
-        disp_h = max(1, int(rendered.height * scale))
+        try:
+            rendered = render_annotated_image(raw_path, step.get("annotations", []), crop=crop)
+            actual_w = self.canvas.winfo_width()
+            actual_h = self.canvas.winfo_height()
+            cw = max(120, actual_w - 16)
+            ch = max(120, actual_h - 16)
+            scale = min(cw / rendered.width, ch / rendered.height, 1.0)
+            self._canvas_scale = scale
+            disp_w = max(1, int(rendered.width * scale))
+            disp_h = max(1, int(rendered.height * scale))
 
-        disp_img = rendered.resize((disp_w, disp_h), Image.Resampling.LANCZOS)
-        self._tk_photo = ImageTk.PhotoImage(disp_img)
-        self.canvas.create_image(0, 0, anchor="nw", image=self._tk_photo)
+            disp_img = rendered.resize((disp_w, disp_h), Image.Resampling.LANCZOS)
+            self._tk_photo = ImageTk.PhotoImage(disp_img, master=self.canvas)
+            self.canvas.create_image(0, 0, anchor="nw", image=self._tk_photo)
+            if actual_w <= 16 or actual_h <= 16:
+                self.after(60, self.render)
+        except Exception as exc:
+            self._tk_photo = None
+            self.canvas.create_text(
+                20,
+                20,
+                anchor="nw",
+                fill="#FCA5A5",
+                font=(UI_FONT, 10, "bold"),
+                text=f"Could not render screenshot preview:\n{exc}",
+            )
 
     def _canvas_to_raw(self, cx: int, cy: int) -> tuple[int, int]:
         rx = int(cx / self._canvas_scale) + self._crop_ox
