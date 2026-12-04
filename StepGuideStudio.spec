@@ -37,6 +37,21 @@ datas += collect_data_files("docx")
 datas += collect_data_files("pptx")
 datas += collect_data_files("imageio_ffmpeg")
 
+# python-docx / python-pptx resolve relative '../templates/*.xml' paths against __file__
+# inside docx/parts, pptx/oxml, and pptx/shapes; ensure those dirs exist on disk in frozen builds.
+_stub_dir = os.path.join(SPEC_DIR, "build", "_pkg_stubs")
+os.makedirs(_stub_dir, exist_ok=True)
+_stub_file = os.path.join(_stub_dir, ".keep")
+if not os.path.exists(_stub_file):
+    with open(_stub_file, "w", encoding="utf-8") as _sf:
+        _sf.write("")
+for _pkg_dir in (
+    os.path.join("docx", "parts"),
+    os.path.join("pptx", "oxml"),
+    os.path.join("pptx", "shapes"),
+):
+    datas.append((_stub_file, _pkg_dir))
+
 hiddenimports = [
     "app",
     "capture",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import html
+import importlib
 import io
 import os
 import shutil
@@ -29,6 +30,23 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.util import Inches as PptxInches, Pt as PptxPt
 
 from capture import render_annotated_image
+
+
+def _ensure_frozen_office_template_dirs() -> None:
+    """Ensure frozen PyInstaller bundles have on-disk dirs for python-docx/pptx '..' template paths."""
+    if not getattr(sys, "frozen", False):
+        return
+    for mod_name in ("docx.parts", "pptx.oxml", "pptx.shapes"):
+        try:
+            mod = importlib.import_module(mod_name)
+            mod_file = getattr(mod, "__file__", None)
+            if mod_file:
+                os.makedirs(os.path.dirname(os.path.abspath(mod_file)), exist_ok=True)
+        except Exception:
+            pass
+
+
+_ensure_frozen_office_template_dirs()
 
 
 NAVY_HEX = "1E293B"
