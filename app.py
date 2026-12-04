@@ -241,6 +241,27 @@ def install_linux_desktop_icons() -> None:
             pass
 
 
+def _ensure_extension(path: str, ext: str) -> str:
+    """Ensure path ends with the expected extension (e.g. '.pdf')."""
+    if not path:
+        return path
+    clean_ext = ext if ext.startswith(".") else f".{ext}"
+    if not path.lower().endswith(clean_ext.lower()):
+        return f"{path}{clean_ext}"
+    return path
+
+
+def _verify_saved_files(paths: list[str]) -> list[str]:
+    """Verify every exported file exists and is non-empty on disk; return absolute paths."""
+    verified: list[str] = []
+    for p in paths:
+        abs_p = os.path.abspath(p)
+        if not os.path.isfile(abs_p) or os.path.getsize(abs_p) <= 0:
+            raise IOError(f"Export did not produce a valid file at:\n{abs_p}")
+        verified.append(abs_p)
+    return verified
+
+
 def _open_file_cross_platform(path: str) -> None:
     """Open a file with the OS default viewer without blocking."""
     if sys.platform.startswith("win"):
@@ -924,7 +945,12 @@ class QuickAnnotateDialog(tk.Toplevel):
             except tk.TclError:
                 pass
             try:
-                return _save_step_as_dialog(self.step, self.step_number, parent=self, project_meta=self._project_meta)
+                saved = _save_step_as_dialog(self.step, self.step_number, parent=self, project_meta=self._project_meta)
+                if saved:
+                    verified = _verify_saved_files([saved])[0]
+                    messagebox.showinfo("Step Saved", f"Saved step to:\n\n{verified}", parent=self)
+                    return verified
+                return None
             finally:
                 if not self._resolved:
                     try:
@@ -1648,6 +1674,7 @@ class StepGuideApp:
         self._closing = False
         self._update_in_progress = False
         self._settings = _load_user_settings()
+        self._last_export_dir = EXPORTS_ROOT
 
         os.makedirs(PROJECTS_ROOT, exist_ok=True)
         os.makedirs(EXPORTS_ROOT, exist_ok=True)
@@ -2892,6 +2919,7 @@ class StepGuideApp:
         if step is None or self.selected_idx is None:
             messagebox.showwarning("No Step Selected", "Please select a step first before saving it.")
             return None
+        interactive = out_path is None
         try:
             if out_path is not None:
                 saved = _export_single_step_to_path(
@@ -2908,7 +2936,13 @@ class StepGuideApp:
                     project_meta=self.project.get("meta", {}),
                 )
             if saved:
-                self.status_var.set(f"Saved step: {saved}")
+                verified = _verify_saved_files([saved])[0]
+                self._last_export_dir = os.path.dirname(verified)
+                self.status_var.set(f"Saved step: {verified}")
+                if interactive:
+                    if messagebox.askyesno("Step Saved", f"Saved step to:\n\n{verified}\n\nOpen it now?", parent=self.root):
+                        _open_file_cross_platform(verified)
+                return verified
             return saved
         except Exception as exc:
             messagebox.showerror("Save Step Error", f"Failed to save step:\n{exc}", parent=self.root)
@@ -2954,12 +2988,16 @@ class StepGuideApp:
         self._refresh_excluded_bounds()
         return dlg
 
-    def _prompt_video_after_save(self) -> None:
-        if messagebox.askyesno(
-            "Create Walkthrough Video?",
-            "Document saved! Would you like to customize speed/zoom/annotations and save a walkthrough video (.mp4)?",
-            parent=self.root,
-        ):
+    def _prompt_video_after_save(self, saved_paths: Optional[list[str]] = None) -> None:
+        if saved_paths:
+            listed = "\n".join(f"• {p}" for p in saved_paths)
+            msg = (
+                f"Saved successfully to:\n\n{listed}\n\n"
+                "Would you like to customize speed/zoom/annotations and save a walkthrough video (.mp4)?"
+            )
+        else:
+            msg = "Document saved! Would you like to customize speed/zoom/annotations and save a walkthrough video (.mp4)?"
+        if messagebox.askyesno("Document Saved — Create Walkthrough Video?", msg, parent=self.root):
             self.open_video_editor()
 
     def save_word(self, out_docx: Optional[str] = None) -> Optional[str]:
@@ -2970,13 +3008,14 @@ class StepGuideApp:
         if out_docx is None:
             out_docx = filedialog.asksaveasfilename(
                 title="Save Guide as Word Document (.docx)",
-                initialdir=EXPORTS_ROOT,
+                initialdir=self._last_export_dir,
                 initialfile=f"{self._safe_guide_filename()}.docx",
                 defaultextension=".docx",
                 filetypes=[("Word Document", "*.docx")],
             )
             if not out_docx:
                 return None
+        out_docx = _ensure_extension(out_docx, ".docx")
 
         try:
             if self.studio_block_anim is not None:
@@ -2984,12 +3023,14 @@ class StepGuideApp:
             self.status_var.set("Generating Word document (.docx)...")
             self.root.update_idletasks()
             export_docx(self.project, out_docx, progress_cb=lambda m: self.status_var.set(m))
-            self.status_var.set(f"Saved Word document: {out_docx}")
+            verified = _verify_saved_files([out_docx])[0]
+            self._last_export_dir = os.path.dirname(verified)
+            self.status_var.set(f"Saved Word document: {verified}")
             if self.studio_block_anim is not None:
                 self.studio_block_anim.stop()
             if interactive:
-                self._prompt_video_after_save()
-            return out_docx
+                self._prompt_video_after_save([verified])
+            return verified
         except Exception as exc:
             if self.studio_block_anim is not None:
                 self.studio_block_anim.stop()
@@ -3005,13 +3046,14 @@ class StepGuideApp:
         if out_pdf is None:
             out_pdf = filedialog.asksaveasfilename(
                 title="Save Guide as PDF (.pdf)",
-                initialdir=EXPORTS_ROOT,
+                initialdir=self._last_export_dir,
                 initialfile=f"{self._safe_guide_filename()}.pdf",
                 defaultextension=".pdf",
                 filetypes=[("PDF Document", "*.pdf")],
             )
             if not out_pdf:
                 return None
+        out_pdf = _ensure_extension(out_pdf, ".pdf")
 
         try:
             if self.studio_block_anim is not None:
@@ -3019,12 +3061,14 @@ class StepGuideApp:
             self.status_var.set("Generating PDF document (.pdf)...")
             self.root.update_idletasks()
             export_pdf(self.project, out_pdf, progress_cb=lambda m: self.status_var.set(m))
-            self.status_var.set(f"Saved PDF document: {out_pdf}")
+            verified = _verify_saved_files([out_pdf])[0]
+            self._last_export_dir = os.path.dirname(verified)
+            self.status_var.set(f"Saved PDF document: {verified}")
             if self.studio_block_anim is not None:
                 self.studio_block_anim.stop()
             if interactive:
-                self._prompt_video_after_save()
-            return out_pdf
+                self._prompt_video_after_save([verified])
+            return verified
         except Exception as exc:
             if self.studio_block_anim is not None:
                 self.studio_block_anim.stop()
@@ -3040,10 +3084,13 @@ class StepGuideApp:
         )
         if not path:
             return
+        path = _ensure_extension(path, ".json")
         try:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(self.project, f, indent=2)
-            self.status_var.set(f"Project saved: {path}")
+            verified = _verify_saved_files([path])[0]
+            self.status_var.set(f"Project saved: {verified}")
+            messagebox.showinfo("Project Saved", f"Project saved to:\n\n{verified}", parent=self.root)
         except Exception as exc:
             messagebox.showerror("Save Project Error", f"Failed to save project:\n{exc}", parent=self.root)
 
@@ -3084,13 +3131,14 @@ class StepGuideApp:
 
         out_pdf = filedialog.asksaveasfilename(
             title="Choose Output PDF Name (DOCX, PPTX, MD & HTML saved alongside it)",
-            initialdir=EXPORTS_ROOT,
+            initialdir=self._last_export_dir,
             initialfile=f"{self._safe_guide_filename()}.pdf",
             defaultextension=".pdf",
             filetypes=[("PDF Document", "*.pdf")],
         )
         if not out_pdf:
             return
+        out_pdf = _ensure_extension(out_pdf, ".pdf")
 
         base = os.path.splitext(out_pdf)[0]
         out_docx = f"{base}.docx"
@@ -3118,10 +3166,12 @@ class StepGuideApp:
             export_markdown(self.project, out_md)
             export_html(self.project, out_html)
 
+            verified = _verify_saved_files([out_pdf, out_docx, out_pptx, out_md, out_html])
+            self._last_export_dir = os.path.dirname(verified[0])
             if self.studio_block_anim is not None:
                 self.studio_block_anim.stop()
-            self.status_var.set(f"Exported: {os.path.basename(out_pdf)}, .docx, .pptx, .md, .html")
-            self._prompt_video_after_save()
+            self.status_var.set(f"Exported to {self._last_export_dir}: .pdf, .docx, .pptx, .md, .html")
+            self._prompt_video_after_save(verified)
         except Exception as exc:
             if self.studio_block_anim is not None:
                 self.studio_block_anim.stop()
