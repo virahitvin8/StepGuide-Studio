@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from PIL import Image, ImageTk
 
 from capture import GlobalStepListener, is_window_match, render_annotated_image
 from exporter import export_docx, export_html, export_markdown, export_pdf, export_pptx
-from platform_hooks import get_active_window_info, list_open_windows
+from platform_hooks import _normalize_win_id, get_active_window_info, list_open_windows
 from updater import check_for_updates, download_and_apply_update, is_frozen
 from version import __version__
 from video_engine import (
@@ -35,7 +36,13 @@ APP_NAME = "StepGuide Studio"
 if getattr(sys, "frozen", False):
     BUNDLE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))
     _exec_dir = os.path.dirname(os.path.abspath(sys.executable))
-    WORK_ROOT = _exec_dir if os.access(_exec_dir, os.W_OK) else os.path.join(os.path.expanduser("~"), "StepGuideStudio")
+    _home_work_root = os.path.join(os.path.expanduser("~"), "StepGuideStudio")
+    _in_appimage = bool(os.environ.get("APPIMAGE") or os.environ.get("APPDIR"))
+    _is_bin_dir = (
+        os.path.basename(_exec_dir) == "bin"
+        or _exec_dir.startswith(("/tmp/", "/var/tmp/", "/usr/", "/bin", "/opt/"))
+    )
+    WORK_ROOT = _exec_dir if (not _in_appimage and not _is_bin_dir and os.access(_exec_dir, os.W_OK)) else _home_work_root
 else:
     BUNDLE_DIR = os.path.dirname(os.path.abspath(__file__))
     WORK_ROOT = BUNDLE_DIR
@@ -501,7 +508,22 @@ class AnnotatedCanvasPane(tk.Frame):
         elif tool == "callout":
             text = callout_text
             if text is None:
-                text = simpledialog.askstring("Callout Text", "Enter callout label:", parent=self._dialog_parent)
+                was_topmost = False
+                try:
+                    was_topmost = bool(self._dialog_parent.attributes("-topmost"))
+                    if was_topmost:
+                        self._dialog_parent.attributes("-topmost", False)
+                except tk.TclError:
+                    was_topmost = False
+                try:
+                    text = simpledialog.askstring("Callout Text", "Enter callout label:", parent=self._dialog_parent)
+                finally:
+                    if was_topmost:
+                        try:
+                            self._dialog_parent.attributes("-topmost", True)
+                            self._dialog_parent.lift()
+                        except tk.TclError:
+                            pass
             if text and text.strip():
                 anns.append({"type": "callout", "x": rx2, "y": ry2, "text": text.strip(), "color": color})
         elif tool == "click":
@@ -714,9 +736,25 @@ class QuickAnnotateDialog(tk.Toplevel):
 
     def save_step_as(self, out_path: Optional[str] = None) -> Optional[str]:
         self._sync_fields_to_step()
-        if out_path is not None:
-            return _export_single_step_to_path(self.step, self.step_number, out_path, project_meta=self._project_meta)
-        return _save_step_as_dialog(self.step, self.step_number, parent=self, project_meta=self._project_meta)
+        try:
+            if out_path is not None:
+                return _export_single_step_to_path(self.step, self.step_number, out_path, project_meta=self._project_meta)
+            try:
+                self.attributes("-topmost", False)
+            except tk.TclError:
+                pass
+            try:
+                return _save_step_as_dialog(self.step, self.step_number, parent=self, project_meta=self._project_meta)
+            finally:
+                if not self._resolved:
+                    try:
+                        self.attributes("-topmost", True)
+                        self.lift()
+                    except tk.TclError:
+                        pass
+        except Exception as exc:
+            messagebox.showerror("Save Step Error", f"Failed to save step:\n{exc}", parent=self)
+            return None
 
     def save_image_as(self) -> Optional[str]:
         return self.save_step_as()
@@ -866,6 +904,8 @@ class VideoEditorDialog(tk.Toplevel):
         self._exporting = False
         self._closed = False
         self._suppress_sync = False
+        self._ui_queue: queue.SimpleQueue = queue.SimpleQueue()
+        self._ui_drain_after_id: Optional[str] = None
 
         self.title(f"{APP_NAME} — Video Speed & Zoom Editor")
         self.geometry("1160x740")
@@ -888,6 +928,7 @@ class VideoEditorDialog(tk.Toplevel):
         if self.segments:
             self._refresh_segment_list()
             self._select_segment(0)
+        self._ui_drain_after_id = self.after(30, self._drain_ui_queue)
         self.after(60, self._render_preview)
 
     def _build_ui(self) -> None:
@@ -1174,6 +1215,7 @@ class VideoEditorDialog(tk.Toplevel):
         seg["zoom"] = float(zoom)
         self.zoom_var.set(float(zoom))
         self._highlight_choice_buttons()
+        self._update_segment_info()
         self._refresh_segment_list()
         self._render_preview()
 
@@ -1185,6 +1227,7 @@ class VideoEditorDialog(tk.Toplevel):
             return
         seg["zoom"] = round(float(self.zoom_var.get()), 2)
         self._highlight_choice_buttons()
+        self._update_segment_info()
         self._refresh_segment_list()
         self._render_preview()
 
@@ -1195,6 +1238,8 @@ class VideoEditorDialog(tk.Toplevel):
         seg["zoom_cx"] = 0.5
         seg["zoom_cy"] = 0.5
         self._update_segment_info()
+        if self._on_segments_changed:
+            self._on_segments_changed(self.segments)
         self._render_preview()
 
     def _sync_segment_toggles(self) -> None:
@@ -1364,10 +1409,26 @@ class VideoEditorDialog(tk.Toplevel):
     def _post_ui(self, fn: Callable[..., None], *args) -> None:
         if self._closed:
             return
-        try:
-            self.after(0, lambda: (not self._closed) and fn(*args))
-        except (tk.TclError, RuntimeError):
-            pass
+        self._ui_queue.put((fn, args))
+
+    def _drain_ui_queue(self) -> None:
+        if self._closed:
+            return
+        while True:
+            try:
+                fn, args = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                if not self._closed:
+                    fn(*args)
+            except Exception:
+                pass
+        if not self._closed:
+            try:
+                self._ui_drain_after_id = self.after(30, self._drain_ui_queue)
+            except (tk.TclError, RuntimeError):
+                self._ui_drain_after_id = None
 
     def _on_export_done(self, ok: bool, out_path: str, err: str) -> None:
         self._exporting = False
@@ -1386,6 +1447,12 @@ class VideoEditorDialog(tk.Toplevel):
 
     def _on_close(self) -> None:
         self._closed = True
+        if self._ui_drain_after_id is not None:
+            try:
+                self.after_cancel(self._ui_drain_after_id)
+            except (tk.TclError, RuntimeError):
+                pass
+            self._ui_drain_after_id = None
         self.video_block_anim.stop()
         self.destroy()
 
@@ -1458,18 +1525,28 @@ class StepGuideApp:
         self.quick_dialog: Optional[QuickAnnotateDialog] = None
         self._pre_dialog_paused = False
 
+        # Thread-safe state shared with pynput listener & background worker threads
+        self._ui_queue: queue.SimpleQueue = queue.SimpleQueue()
+        self._bounds_lock = threading.Lock()
+        self._excluded_rects: list[tuple[int, int, int, int]] = []
+        self._quick_dialog_open = False
+        self._capture_seq = 0
+
         self._build_ui()
+        self._bind_bounds_tracking(self.root)
+        self._refresh_excluded_bounds()
 
         self.listener = GlobalStepListener(
             on_capture=self._on_background_capture,
             is_excluded_point=self._is_point_inside_recorder,
-            on_toggle_pause=lambda: self.root.after(0, self.toggle_pause),
+            on_toggle_pause=lambda: self._post_ui(self.toggle_pause),
         )
         self.listener.capture_on_click = self.auto_click_var.get()
         self.listener.locked_window = None
         self.listener.start()
         self._refresh_window_list()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._ui_drain_after_id: Optional[str] = self.root.after(25, self._drain_ui_queue)
         self._startup_update_after_id: Optional[str] = self.root.after(1500, self._schedule_startup_update_check)
 
     def _load_brand_icons(self) -> None:
@@ -1940,13 +2017,20 @@ class StepGuideApp:
         title = (win.get("title") or "").strip().lower()
         if APP_NAME.lower() in title or title == "recording":
             return True
-        win_id = (win.get("win_id") or "").strip().lower()
+        win_id = _normalize_win_id(str(win.get("win_id") or ""))
         if win_id:
-            for w in (self.root, self.mini_win, self.quick_dialog):
+            for w in (self.root, self.mini_win, self.quick_dialog, self.video_editor_dialog):
                 if w is None:
                     continue
                 try:
-                    if win_id == hex(w.winfo_id()).lower() or win_id == str(w.winfo_id()):
+                    candidates = {_normalize_win_id(hex(w.winfo_id())), str(w.winfo_id())}
+                    try:
+                        frame_id = _normalize_win_id(str(w.wm_frame() or ""))
+                        if frame_id and frame_id != "none":
+                            candidates.add(frame_id)
+                    except tk.TclError:
+                        pass
+                    if win_id in candidates:
                         return True
                 except tk.TclError:
                     pass
@@ -2073,7 +2157,7 @@ class StepGuideApp:
         self.project["meta"]["theme"] = self.theme_var.get()
 
     def _is_video_capture_allowed(self) -> bool:
-        if not self.listener.recording or self.listener.paused or self.quick_dialog is not None:
+        if not self.listener.recording or self.listener.paused or self._quick_dialog_open:
             return False
         if self.listener.locked_window is not None:
             try:
@@ -2097,20 +2181,43 @@ class StepGuideApp:
                 return int((ann["x1"] + ann["x2"]) / 2), int((ann["y1"] + ann["y2"]) / 2)
         return None, None
 
-    def _is_point_inside_recorder(self, x: int, y: int) -> bool:
-        """Prevent clicks on StepGuide Studio, Mini Bar, QuickAnnotateDialog, or VideoEditorDialog from being recorded."""
+    def _bind_bounds_tracking(self, win: tk.Misc) -> None:
+        for ev in ("<Configure>", "<Map>", "<Unmap>", "<Destroy>"):
+            try:
+                win.bind(ev, lambda _e: self._refresh_excluded_bounds(), add="+")
+            except tk.TclError:
+                pass
+
+    def _refresh_excluded_bounds(self) -> None:
+        """Compute visible StepGuide window bounds on the Tk main thread for lock-free thread checks."""
+        if self._closing:
+            with self._bounds_lock:
+                self._excluded_rects = []
+            return
+        rects: list[tuple[int, int, int, int]] = []
         for win in (self.root, self.mini_win, self.quick_dialog, self.video_editor_dialog):
             if win is None:
                 continue
             try:
+                if not win.winfo_exists():
+                    continue
                 if win.state() not in ("normal", "zoomed") or not win.winfo_viewable():
                     continue
                 wx, wy = win.winfo_rootx(), win.winfo_rooty()
                 ww, wh = win.winfo_width(), win.winfo_height()
-                if wx <= x <= wx + ww and wy <= y <= wy + wh:
-                    return True
+                if ww > 1 and wh > 1:
+                    rects.append((wx, wy, wx + ww, wy + wh))
             except tk.TclError:
                 continue
+        with self._bounds_lock:
+            self._excluded_rects = rects
+
+    def _is_point_inside_recorder(self, x: int, y: int) -> bool:
+        """Thread-safe check preventing clicks on StepGuide windows from being recorded."""
+        with self._bounds_lock:
+            for x1, y1, x2, y2 in self._excluded_rects:
+                if x1 <= x <= x2 and y1 <= y <= y2:
+                    return True
         return False
 
     def _update_mini_status(self) -> None:
@@ -2135,6 +2242,8 @@ class StepGuideApp:
             self.video_recorder.start(frames_dir)
         self.root.withdraw()
         self._show_mini_bar()
+        self.root.update_idletasks()
+        self._refresh_excluded_bounds()
 
     def stop_recording(self) -> None:
         """Stop capturing and return to the full Studio Editor."""
@@ -2159,6 +2268,8 @@ class StepGuideApp:
             self._mini_lock_combo = None
         self.root.deiconify()
         self.root.lift()
+        self.root.update_idletasks()
+        self._refresh_excluded_bounds()
         self._refresh_steps_list()
         if self.project["steps"] and self.selected_idx is None:
             self._select_step(0)
@@ -2168,7 +2279,7 @@ class StepGuideApp:
         self.status_var.set(f"Recording stopped. {len(self.project['steps'])} steps{vid_note} ready.")
 
     def toggle_pause(self) -> None:
-        if not self.listener.recording:
+        if not self.listener.recording or self.quick_dialog is not None:
             return
         self.listener.paused = not self.listener.paused
         if self.video_recorder is not None:
@@ -2315,16 +2426,24 @@ class StepGuideApp:
 
         win.protocol("WM_DELETE_WINDOW", self.stop_recording)
         self.mini_win = win
+        self._bind_bounds_tracking(win)
+        win.update_idletasks()
+        self._refresh_excluded_bounds()
 
     def manual_clean_snap_with_hide(self) -> None:
         """Hide Studio, wait 3s so user can open a menu, and take a clean full-screen shot."""
         self.root.withdraw()
+        self._refresh_excluded_bounds()
         self.root.after(3000, self._finish_delayed_snap)
 
     def _finish_delayed_snap(self) -> None:
+        if self._closing:
+            return
         self.listener.capture_clean_fullscreen()
         self.root.deiconify()
         self.root.lift()
+        self.root.update_idletasks()
+        self._refresh_excluded_bounds()
 
     def import_screenshots(self) -> None:
         """Import existing PNG/JPG screenshots as steps."""
@@ -2359,12 +2478,15 @@ class StepGuideApp:
 
     def _on_background_capture(self, img: Image.Image, ann: Optional[dict], win_info: dict[str, str]) -> None:
         """Called from pynput listener thread; saves raw image and dispatches to UI thread."""
-        if self.quick_dialog is not None:
+        if self._quick_dialog_open or self._closing:
             return
         ts = int(time.time() * 1000)
-        raw_path = os.path.join(self.raw_dir, f"raw_{ts}.png")
+        with self._bounds_lock:
+            self._capture_seq += 1
+            seq = self._capture_seq
+        raw_path = os.path.join(self.raw_dir, f"raw_{ts}_{seq}.png")
         img.save(raw_path, format="PNG")
-        self.root.after(0, self._handle_captured_step, raw_path, ann, win_info)
+        self._post_ui(self._handle_captured_step, raw_path, ann, win_info)
 
     def _build_captured_step(self, raw_path: str, ann: Optional[dict], win_info: dict[str, str], idx: int) -> dict:
         app_name = win_info.get("app") or "Desktop"
@@ -2417,6 +2539,7 @@ class StepGuideApp:
         """Open the modal QuickAnnotateDialog for immediate step annotation."""
         self._pre_dialog_paused = self.listener.paused
         self.listener.paused = True
+        self._quick_dialog_open = True
         if self.video_recorder is not None:
             self.video_recorder.pause()
         if self.mini_block_anim is not None:
@@ -2433,10 +2556,15 @@ class StepGuideApp:
             project_meta=self.project.get("meta", {}),
         )
         self.quick_dialog = dlg
+        self._bind_bounds_tracking(dlg)
+        dlg.update_idletasks()
+        self._refresh_excluded_bounds()
         return dlg
 
     def _on_quick_keep(self, step: dict) -> None:
         self.quick_dialog = None
+        self._quick_dialog_open = False
+        self._refresh_excluded_bounds()
         self.listener.paused = self._pre_dialog_paused
         if self.video_recorder is not None and not self.listener.paused:
             self.video_recorder.resume()
@@ -2448,6 +2576,8 @@ class StepGuideApp:
 
     def _on_quick_discard(self, step: dict) -> None:
         self.quick_dialog = None
+        self._quick_dialog_open = False
+        self._refresh_excluded_bounds()
         self.listener.paused = self._pre_dialog_paused
         if self.video_recorder is not None and not self.listener.paused:
             self.video_recorder.resume()
@@ -2469,7 +2599,7 @@ class StepGuideApp:
         idx = len(self.project["steps"])
         if self.video_recorder is not None:
             mx, my = self._extract_step_coords(step)
-            self.video_recorder.record_step_marker(idx, x=mx, y=my)
+            self.video_recorder.record_step_marker(idx, x=mx, y=my, local_coords=True)
         self.video_segments = None
         self._update_mini_status()
         self._refresh_steps_list()
@@ -2581,23 +2711,27 @@ class StepGuideApp:
         if step is None or self.selected_idx is None:
             messagebox.showwarning("No Step Selected", "Please select a step first before saving it.")
             return None
-        if out_path is not None:
-            saved = _export_single_step_to_path(
-                step,
-                self.selected_idx + 1,
-                out_path,
-                project_meta=self.project.get("meta", {}),
-            )
-        else:
-            saved = _save_step_as_dialog(
-                step,
-                self.selected_idx + 1,
-                parent=self.root,
-                project_meta=self.project.get("meta", {}),
-            )
-        if saved:
-            self.status_var.set(f"Saved step: {saved}")
-        return saved
+        try:
+            if out_path is not None:
+                saved = _export_single_step_to_path(
+                    step,
+                    self.selected_idx + 1,
+                    out_path,
+                    project_meta=self.project.get("meta", {}),
+                )
+            else:
+                saved = _save_step_as_dialog(
+                    step,
+                    self.selected_idx + 1,
+                    parent=self.root,
+                    project_meta=self.project.get("meta", {}),
+                )
+            if saved:
+                self.status_var.set(f"Saved step: {saved}")
+            return saved
+        except Exception as exc:
+            messagebox.showerror("Save Step Error", f"Failed to save step:\n{exc}", parent=self.root)
+            return None
 
     def save_current_image_as(self) -> Optional[str]:
         return self.save_current_step_as()
@@ -2634,6 +2768,9 @@ class StepGuideApp:
             icon_photo=self._app_icon_photo,
         )
         self.video_editor_dialog = dlg
+        self._bind_bounds_tracking(dlg)
+        dlg.update_idletasks()
+        self._refresh_excluded_bounds()
         return dlg
 
     def _prompt_video_after_save(self) -> None:
@@ -2722,9 +2859,12 @@ class StepGuideApp:
         )
         if not path:
             return
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(self.project, f, indent=2)
-        self.status_var.set(f"Project saved: {path}")
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self.project, f, indent=2)
+            self.status_var.set(f"Project saved: {path}")
+        except Exception as exc:
+            messagebox.showerror("Save Project Error", f"Failed to save project:\n{exc}", parent=self.root)
 
     def load_project(self) -> None:
         path = filedialog.askopenfilename(
@@ -2733,8 +2873,16 @@ class StepGuideApp:
         )
         if not path:
             return
-        with open(path, "r", encoding="utf-8") as f:
-            self.project = json.load(f)
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if not isinstance(loaded, dict) or not isinstance(loaded.get("steps"), list):
+                raise ValueError("Invalid StepGuide project file (missing 'steps' list).")
+            loaded.setdefault("meta", {})
+            self.project = loaded
+        except Exception as exc:
+            messagebox.showerror("Load Project Error", f"Failed to load project:\n{exc}", parent=self.root)
+            return
         for k, var in self.meta_vars.items():
             var.set(self.project.get("meta", {}).get(k, ""))
         self.theme_var.set(self.project.get("meta", {}).get("theme", "grey"))
@@ -2803,10 +2951,28 @@ class StepGuideApp:
     def _post_ui(self, fn: Callable[..., None], *args) -> None:
         if self._closing:
             return
-        try:
-            self.root.after(0, lambda: (not self._closing) and fn(*args))
-        except (tk.TclError, RuntimeError):
-            pass
+        self._ui_queue.put((fn, args))
+
+    def _drain_ui_queue(self) -> None:
+        if self._closing:
+            return
+        while True:
+            try:
+                fn, args = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                if not self._closing:
+                    fn(*args)
+            except Exception:
+                pass
+        if self.listener.recording or self.quick_dialog is not None:
+            self._refresh_excluded_bounds()
+        if not self._closing:
+            try:
+                self._ui_drain_after_id = self.root.after(25, self._drain_ui_queue)
+            except (tk.TclError, RuntimeError):
+                self._ui_drain_after_id = None
 
     def _toggle_auto_update(self) -> None:
         self._settings["auto_update"] = bool(self.auto_update_var.get())
@@ -2896,12 +3062,16 @@ class StepGuideApp:
 
     def _on_close(self) -> None:
         self._closing = True
-        if getattr(self, "_startup_update_after_id", None) is not None:
-            try:
-                self.root.after_cancel(self._startup_update_after_id)
-            except (tk.TclError, RuntimeError):
-                pass
-            self._startup_update_after_id = None
+        self._quick_dialog_open = False
+        self._refresh_excluded_bounds()
+        for attr in ("_ui_drain_after_id", "_startup_update_after_id"):
+            after_id = getattr(self, attr, None)
+            if after_id is not None:
+                try:
+                    self.root.after_cancel(after_id)
+                except (tk.TclError, RuntimeError):
+                    pass
+                setattr(self, attr, None)
         if self.video_recorder is not None:
             try:
                 self.video_recorder.stop()

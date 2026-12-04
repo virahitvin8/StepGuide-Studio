@@ -139,7 +139,13 @@ class ScreenVideoRecorder:
         self._elapsed_t += dt
         return self._elapsed_t
 
-    def record_step_marker(self, step_idx: int, x: Optional[int] = None, y: Optional[int] = None) -> None:
+    def record_step_marker(
+        self,
+        step_idx: int,
+        x: Optional[int] = None,
+        y: Optional[int] = None,
+        local_coords: bool = False,
+    ) -> None:
         """Record a step timestamp and normalized focus coordinates on the video timeline."""
         if not self._recording:
             return
@@ -155,8 +161,10 @@ class ScreenVideoRecorder:
             ox, oy, mon_w, mon_h = self._last_monitor
             nx, ny = 0.5, 0.5
             if x is not None and y is not None and mon_w > 0 and mon_h > 0:
-                nx = max(0.05, min(0.95, (float(x) - ox) / mon_w))
-                ny = max(0.05, min(0.95, (float(y) - oy) / mon_h))
+                rel_x = float(x) if local_coords else (float(x) - ox)
+                rel_y = float(y) if local_coords else (float(y) - oy)
+                nx = max(0.05, min(0.95, rel_x / mon_w))
+                ny = max(0.05, min(0.95, rel_y / mon_h))
             self._markers.append(
                 {
                     "step_idx": int(step_idx),
@@ -848,8 +856,23 @@ def render_video(
                 if banner_overlay is not None:
                     work_img = _composite_rgba(work_img, banner_overlay)
 
-                proc.stdin.write(work_img.tobytes())
+                try:
+                    proc.stdin.write(work_img.tobytes())
+                except (BrokenPipeError, OSError) as write_err:
+                    stderr_bytes = proc.stderr.read() if proc.stderr else b""
+                    err_msg = stderr_bytes.decode("utf-8", errors="replace")[-600:]
+                    raise RuntimeError(
+                        f"FFmpeg pipe closed unexpectedly ({write_err}): {err_msg}"
+                    ) from write_err
                 written_frames += 1
+                if written_frames % 12 == 0 or written_frames == total_out_frames:
+                    pct = int((written_frames / max(1, total_out_frames)) * 100)
+                    _emit_progress(
+                        progress_cb,
+                        f"Rendering segment {seg_idx}/{len(plan)} ({pct}%)...",
+                        written_frames,
+                        total_out_frames,
+                    )
 
         if proc.stdin:
             proc.stdin.close()

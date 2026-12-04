@@ -29,6 +29,11 @@ def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def is_appimage() -> bool:
+    """Return True when running inside a Linux AppImage bundle."""
+    return bool(os.environ.get("APPIMAGE"))
+
+
 def parse_version(v: str) -> tuple[int, ...]:
     """Parse a semantic version string like 'v1.0.12' or '1.0.12' into a tuple of ints."""
     raw = str(v or "").strip()
@@ -94,6 +99,7 @@ def select_asset_for_platform(
     assets: list[dict],
     system_name: Optional[str] = None,
     machine: Optional[str] = None,
+    prefer_appimage: Optional[bool] = None,
 ) -> Optional[dict]:
     """Select the best matching release asset dict for the current OS and architecture."""
     if not assets:
@@ -101,6 +107,7 @@ def select_asset_for_platform(
 
     sys_name = (system_name or platform.system()).lower()
     arch_tags = _arch_aliases(machine or platform.machine())
+    want_appimage = is_appimage() if prefer_appimage is None else bool(prefer_appimage)
 
     def _arch_score(name: str) -> int:
         low = name.lower()
@@ -127,7 +134,10 @@ def select_asset_for_platform(
             elif ("-macos" in low or "macos" in low or "darwin" in low) and low.endswith(".dmg"):
                 candidates.append((80 + _arch_score(low), asset))
         elif sys_name == "linux":
-            if ("-linux" in low or "linux" in low) and low.endswith((".tar.gz", ".tgz")):
+            if low.endswith(".appimage"):
+                base_score = 120 if want_appimage else 90
+                candidates.append((base_score + _arch_score(low), asset))
+            elif ("-linux" in low or "linux" in low) and low.endswith((".tar.gz", ".tgz")):
                 candidates.append((100 + _arch_score(low), asset))
             elif ("-linux" in low or "linux" in low) and low.endswith(".zip"):
                 candidates.append((85 + _arch_score(low), asset))
@@ -426,7 +436,7 @@ def download_and_apply_update(
             else:
                 new_payload = archive_path
 
-            current_exe = Path(sys.executable).resolve()
+            current_exe = Path(os.environ["APPIMAGE"]).resolve() if is_appimage() else Path(sys.executable).resolve()
             install_target = resolve_install_target(current_exe, new_payload, sys_name)
             script_path, script_text = build_swapper_script(
                 pid=os.getpid(),
@@ -451,6 +461,13 @@ def download_and_apply_update(
     if git_dir.exists() and shutil.which("git"):
         _emit_progress(progress_cb, "Pulling latest updates from GitHub...", 0, 0)
         try:
+            before = subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=str(APP_DIR),
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
             proc = subprocess.run(
                 ["git", "pull", "--ff-only"],
                 cwd=str(APP_DIR),
@@ -459,6 +476,15 @@ def download_and_apply_update(
                 timeout=30,
             )
             if proc.returncode == 0:
+                after = subprocess.run(
+                    ["git", "rev-parse", "HEAD"],
+                    cwd=str(APP_DIR),
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                if before.returncode == 0 and after.returncode == 0 and before.stdout.strip() == after.stdout.strip():
+                    return False, f"Git checkout is already up to date (release {version_label})."
                 _emit_progress(progress_cb, "Updated from GitHub.", 100, 100)
                 return True, "Updated from GitHub. Please restart."
             err = (proc.stderr or proc.stdout or "git pull failed").strip()
