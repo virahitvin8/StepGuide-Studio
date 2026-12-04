@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import io
 import json
 import math
@@ -145,9 +147,65 @@ def _save_user_settings(settings: dict) -> None:
         pass
 
 
-def _apply_window_icon(win: tk.Misc, icon_photo: Optional[ImageTk.PhotoImage]) -> None:
-    """Apply the StepGuide Studio icon cross-platform (iconphoto + Windows .ico)."""
-    if icon_photo is not None:
+def _enable_linux_x11_threads() -> None:
+    """Initialize Xlib thread safety before Tk and pynput/mss share the X11 display."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        lib_name = ctypes.util.find_library("X11") or "libX11.so.6"
+        x11 = ctypes.CDLL(lib_name)
+        if hasattr(x11, "XInitThreads"):
+            x11.XInitThreads()
+    except Exception:
+        pass
+
+
+def _recovery_file_path() -> str:
+    """Return path for crash-recovery metadata JSON."""
+    if sys.platform.startswith("win"):
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        cfg_dir = os.path.join(base, "StepGuideStudio")
+    else:
+        cfg_dir = os.path.join(os.path.expanduser("~"), ".config", "stepguide-studio")
+    try:
+        os.makedirs(cfg_dir, exist_ok=True)
+        return os.path.join(cfg_dir, "recovery.json")
+    except OSError:
+        return os.path.join(WORK_ROOT, "recovery.json")
+
+
+def _write_json_atomic(path: str, payload: dict) -> None:
+    """Write JSON payload atomically via a temporary file and os.replace."""
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{path}.tmp.{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2)
+    os.replace(tmp_path, path)
+
+
+def _load_recovery_state() -> dict:
+    path = _recovery_file_path()
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _apply_window_icon(
+    win: tk.Misc,
+    icon_photo: Optional[ImageTk.PhotoImage],
+    is_root: bool = False,
+) -> None:
+    """Apply the StepGuide Studio icon cross-platform (root iconphoto + Windows .ico)."""
+    # Only set global default iconphoto on root; child Toplevels inherit it automatically
+    # without re-uploading _NET_WM_ICON during X11 Toplevel construction.
+    if icon_photo is not None and is_root:
         try:
             win.iconphoto(True, icon_photo)
         except tk.TclError:
@@ -1122,25 +1180,39 @@ class QuickAnnotateDialog(tk.Toplevel):
         self.configure(bg="#F8FAFC")
         _apply_window_icon(self, icon_photo)
 
-        # Center on screen and keep topmost even when main studio is hidden
-        self.update_idletasks()
-        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        # Center on screen using parent metrics before building widgets to avoid
+        # calling update_idletasks() on an unpopulated X11 Toplevel.
+        try:
+            sw, sh = parent.winfo_screenwidth(), parent.winfo_screenheight()
+        except tk.TclError:
+            sw, sh = 1280, 800
         px = max(20, (sw - 1160) // 2)
         py = max(20, (sh - 760) // 2)
         self.geometry(f"1160x760+{px}+{py}")
-        self.attributes("-topmost", True)
 
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self.discard)
         self.bind("<Escape>", lambda _e: self.discard())
 
-        self.lift()
         try:
+            self.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        self.lift()
+        self.after(30, self._activate_dialog)
+        self.after(70, self.canvas_pane.render)
+
+    def _activate_dialog(self) -> None:
+        if self._resolved:
+            return
+        try:
+            if not self.winfo_exists():
+                return
+            self.lift()
             self.focus_force()
             self.grab_set()
         except tk.TclError:
             pass
-        self.after(60, self.canvas_pane.render)
 
     def _build_ui(self) -> None:
         # Header banner
@@ -2025,11 +2097,16 @@ class StepGuideApp:
         self._app_icon_photo: Optional[ImageTk.PhotoImage] = None
         self._topbar_logo_photo: Optional[ImageTk.PhotoImage] = None
         self._load_brand_icons()
-        _apply_window_icon(self.root, self._app_icon_photo)
+        _apply_window_icon(self.root, self._app_icon_photo, is_root=True)
 
         self.session_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.raw_dir = os.path.join(PROJECTS_ROOT, f"session_{self.session_id}", "raw")
+        self.session_dir = os.path.join(PROJECTS_ROOT, f"session_{self.session_id}")
+        self.raw_dir = os.path.join(self.session_dir, "raw")
+        self.autosave_path = os.path.join(self.session_dir, "autosave.json")
         os.makedirs(self.raw_dir, exist_ok=True)
+        self._dirty = False
+        self._saved_project_path: Optional[str] = None
+        self._previous_recovery: dict = _load_recovery_state()
 
         self.project: dict = {
             "meta": {
@@ -2097,7 +2174,9 @@ class StepGuideApp:
         self._refresh_window_list()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._ui_drain_after_id: Optional[str] = self.root.after(25, self._drain_ui_queue)
+        self._recovery_after_id: Optional[str] = self.root.after(350, self._check_crash_recovery)
         self._startup_update_after_id: Optional[str] = self.root.after(1500, self._schedule_startup_update_check)
+        self._mark_recovery_state(clean_exit=False)
 
     def _load_brand_icons(self) -> None:
         logo_png = _asset_path("logo.png")
@@ -2406,6 +2485,7 @@ class StepGuideApp:
             step_number_getter=lambda: (self.selected_idx + 1) if self.selected_idx is not None else 1,
             dialog_parent=self.root,
             compact=False,
+            on_change=self._on_project_mutated,
         )
         paned.add(self.canvas_pane, minsize=560)
 
@@ -2705,6 +2785,7 @@ class StepGuideApp:
 
     def _sync_theme(self) -> None:
         self.project["meta"]["theme"] = self.theme_var.get()
+        self._on_project_mutated()
 
     def _is_video_capture_allowed(self) -> bool:
         if not self.listener.recording or self.listener.paused or self._quick_dialog_open:
@@ -3024,6 +3105,7 @@ class StepGuideApp:
 
         self._refresh_steps_list()
         self._select_step(len(self.project["steps"]) - len(paths))
+        self._on_project_mutated()
         self.status_var.set(f"Imported {len(paths)} screenshot(s). Crop and add red arrows / numbered boxes!")
 
     def _on_background_capture(self, img: Image.Image, ann: Optional[dict], win_info: dict[str, str]) -> None:
@@ -3107,7 +3189,6 @@ class StepGuideApp:
         )
         self.quick_dialog = dlg
         self._bind_bounds_tracking(dlg)
-        dlg.update_idletasks()
         self._refresh_excluded_bounds()
         return dlg
 
@@ -3154,7 +3235,100 @@ class StepGuideApp:
         self._update_mini_status()
         self._refresh_steps_list()
         self._select_step(idx - 1)
+        self._on_project_mutated()
         self.status_var.set(f"Captured Step {idx}: {step.get('title', '')}")
+
+    def _mark_recovery_state(self, clean_exit: bool, pending_restore: bool = False) -> None:
+        try:
+            payload = {
+                "session_id": self.session_id,
+                "session_dir": self.session_dir,
+                "autosave_path": self.autosave_path,
+                "saved_project_path": self._saved_project_path,
+                "step_count": len(self.project.get("steps") or []),
+                "dirty": bool(self._dirty),
+                "clean_exit": bool(clean_exit),
+                "pending_restore": bool(pending_restore),
+                "updated_at": time.time(),
+            }
+            _write_json_atomic(_recovery_file_path(), payload)
+        except Exception:
+            pass
+
+    def _autosave_session(self) -> None:
+        try:
+            steps = self.project.get("steps") or []
+            if steps or os.path.exists(self.autosave_path):
+                _write_json_atomic(self.autosave_path, self.project)
+            self._mark_recovery_state(clean_exit=False)
+        except Exception:
+            pass
+
+    def _on_project_mutated(self) -> None:
+        self._dirty = True
+        self._autosave_session()
+
+    def _apply_loaded_project(self, loaded: dict, source_label: str = "") -> None:
+        loaded.setdefault("meta", {})
+        self.project = loaded
+        for k, var in self.meta_vars.items():
+            var.set(self.project.get("meta", {}).get(k, ""))
+        self.theme_var.set(self.project.get("meta", {}).get("theme", "grey"))
+        self.meta_obj_text.delete("1.0", tk.END)
+        self.meta_obj_text.insert("1.0", self.project.get("meta", {}).get("objective", ""))
+        self.selected_idx = None
+        self._refresh_steps_list()
+        if self.project["steps"]:
+            self._select_step(0)
+        else:
+            self.canvas_pane.clear()
+        if source_label:
+            self.status_var.set(source_label)
+
+    def _check_crash_recovery(self) -> None:
+        self._recovery_after_id = None
+        if self._closing or self.project["steps"] or self.listener.recording:
+            return
+        rec = self._previous_recovery or {}
+        if not isinstance(rec, dict):
+            return
+        autosave_path = str(rec.get("autosave_path") or "").strip()
+        if not autosave_path or autosave_path == self.autosave_path or not os.path.isfile(autosave_path):
+            return
+        was_unclean = not bool(rec.get("clean_exit", True))
+        pending_restore = bool(rec.get("pending_restore", False))
+        if not was_unclean and not pending_restore:
+            return
+        try:
+            with open(autosave_path, "r", encoding="utf-8") as fh:
+                recovered = json.load(fh)
+            steps = recovered.get("steps") if isinstance(recovered, dict) else None
+            if not isinstance(steps, list) or not steps:
+                return
+        except Exception:
+            return
+
+        if pending_restore:
+            self._apply_loaded_project(
+                recovered,
+                source_label=f"Restored {len(steps)} step(s) after update restart.",
+            )
+            self._dirty = bool(rec.get("dirty", True))
+            self._autosave_session()
+            return
+
+        if messagebox.askyesno(
+            "Recover Unsaved Session",
+            f"The previous StepGuide Studio session ended unexpectedly with {len(steps)} step(s) "
+            f"autosaved on disk.\n\nRestore those {len(steps)} step(s) into the editor now?",
+            parent=self.root,
+        ):
+            self._apply_loaded_project(
+                recovered,
+                source_label=f"Recovered {len(steps)} step(s) from previous session.",
+            )
+            self._dirty = True
+            self._autosave_session()
 
     # ------------------------------------------------------------------ Step Management
     def _get_selected_step(self) -> Optional[dict]:
@@ -3210,6 +3384,7 @@ class StepGuideApp:
         self.steps_listbox.delete(self.selected_idx)
         self.steps_listbox.insert(self.selected_idx, f"{self.selected_idx + 1}. {new_title or f'Step {self.selected_idx + 1}'}")
         self.steps_listbox.selection_set(self.selected_idx)
+        self._on_project_mutated()
 
     def _insert_arrow_symbol(self) -> None:
         cur = self.step_nav_var.get()
@@ -3229,6 +3404,7 @@ class StepGuideApp:
         self.selected_idx = new_idx
         self._refresh_steps_list()
         self._select_step(new_idx)
+        self._on_project_mutated()
 
     def delete_step(self) -> None:
         if self.selected_idx is None:
@@ -3241,16 +3417,20 @@ class StepGuideApp:
             self.selected_idx = None
             self.canvas_pane.clear()
             self._refresh_steps_list()
+            self._on_project_mutated()
             return
         new_idx = min(self.selected_idx, len(steps) - 1)
         self._refresh_steps_list()
         self._select_step(new_idx)
+        self._on_project_mutated()
 
     def _sync_meta(self, key: str) -> None:
         self.project["meta"][key] = self.meta_vars[key].get()
+        self._on_project_mutated()
 
     def _sync_objective(self) -> None:
         self.project["meta"]["objective"] = self.meta_obj_text.get("1.0", "end-1c")
+        self._on_project_mutated()
 
     # ------------------------------------------------------------------ Save / Load / Export
     def _safe_guide_filename(self) -> str:
@@ -3432,6 +3612,9 @@ class StepGuideApp:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(self.project, f, indent=2)
             verified = _verify_saved_files([path])[0]
+            self._saved_project_path = verified
+            self._dirty = False
+            self._mark_recovery_state(clean_exit=False)
             self.status_var.set(f"Project saved: {verified}")
             messagebox.showinfo("Project Saved", f"Project saved to:\n\n{verified}", parent=self.root)
         except Exception as exc:
@@ -3449,23 +3632,13 @@ class StepGuideApp:
                 loaded = json.load(f)
             if not isinstance(loaded, dict) or not isinstance(loaded.get("steps"), list):
                 raise ValueError("Invalid StepGuide project file (missing 'steps' list).")
-            loaded.setdefault("meta", {})
-            self.project = loaded
         except Exception as exc:
             messagebox.showerror("Load Project Error", f"Failed to load project:\n{exc}", parent=self.root)
             return
-        for k, var in self.meta_vars.items():
-            var.set(self.project.get("meta", {}).get(k, ""))
-        self.theme_var.set(self.project.get("meta", {}).get("theme", "grey"))
-        self.meta_obj_text.delete("1.0", tk.END)
-        self.meta_obj_text.insert("1.0", self.project.get("meta", {}).get("objective", ""))
-        self.selected_idx = None
-        self._refresh_steps_list()
-        if self.project["steps"]:
-            self._select_step(0)
-        else:
-            self.canvas_pane.clear()
-        self.status_var.set(f"Loaded project: {path}")
+        self._saved_project_path = os.path.abspath(path)
+        self._dirty = False
+        self._apply_loaded_project(loaded, source_label=f"Loaded project: {path}")
+        self._autosave_session()
 
     def export_all(self) -> None:
         if not self.project["steps"]:
@@ -3571,6 +3744,13 @@ class StepGuideApp:
         thread = threading.Thread(target=self._update_worker, kwargs={"manual": manual}, daemon=True)
         thread.start()
 
+    def _has_active_work(self) -> bool:
+        return bool(
+            self.listener.recording
+            or self._quick_dialog_open
+            or len(self.project.get("steps") or []) > 0
+        )
+
     def _update_worker(self, manual: bool) -> None:
         try:
             update_info = check_for_updates(timeout=5.0)
@@ -3584,7 +3764,11 @@ class StepGuideApp:
             ver = update_info.get("version", "latest")
             if not manual and not self._settings.get("auto_update", True):
                 return
-            if not manual and self.listener.recording:
+            if not manual and self._has_active_work():
+                self._post_ui(
+                    self.status_var.set,
+                    f"Update {ver} available — save your project and click '↻ Check Updates' to install.",
+                )
                 return
 
             self._post_ui(self.status_var.set, f"Update {ver} found. Downloading...")
@@ -3593,6 +3777,7 @@ class StepGuideApp:
                 progress_cb=lambda m: self._post_ui(self.status_var.set, m),
                 auto_relaunch=True,
                 on_exit=lambda: self._post_ui(self._exit_for_update),
+                should_abort=(lambda: self._closing or self._has_active_work()) if not manual else None,
             )
             if self._closing:
                 return
@@ -3623,7 +3808,13 @@ class StepGuideApp:
                 self._relaunch_source_app()
 
     def _exit_for_update(self) -> None:
-        self._on_close()
+        if self.project.get("steps"):
+            try:
+                _write_json_atomic(self.autosave_path, self.project)
+            except Exception:
+                pass
+            self._mark_recovery_state(clean_exit=True, pending_restore=True)
+        self._on_close(preserve_pending_restore=bool(self.project.get("steps")))
 
     def _relaunch_source_app(self) -> None:
         self._closing = True
@@ -3634,11 +3825,18 @@ class StepGuideApp:
             pass
         os.execv(sys.executable, [sys.executable] + sys.argv)
 
-    def _on_close(self) -> None:
+    def _on_close(self, preserve_pending_restore: bool = False) -> None:
         self._closing = True
         self._quick_dialog_open = False
         self._refresh_excluded_bounds()
-        for attr in ("_ui_drain_after_id", "_startup_update_after_id"):
+        if not preserve_pending_restore:
+            try:
+                if self.project.get("steps"):
+                    _write_json_atomic(self.autosave_path, self.project)
+            except Exception:
+                pass
+            self._mark_recovery_state(clean_exit=True, pending_restore=False)
+        for attr in ("_ui_drain_after_id", "_recovery_after_id", "_startup_update_after_id"):
             after_id = getattr(self, attr, None)
             if after_id is not None:
                 try:
@@ -3664,6 +3862,7 @@ class StepGuideApp:
 
 
 def main() -> None:
+    _enable_linux_x11_threads()
     # className sets WM_CLASS on Linux so the .desktop entry (StartupWMClass) matches.
     root = tk.Tk(className="StepGuideStudio")
     install_linux_desktop_icons()

@@ -403,6 +403,7 @@ def download_and_apply_update(
     progress_cb: Optional[Callable[..., None]] = None,
     auto_relaunch: bool = True,
     on_exit: Optional[Callable[[], None]] = None,
+    should_abort: Optional[Callable[[], bool]] = None,
 ) -> tuple[bool, str]:
     """Download and stage a binary self-update (frozen) or pull updates from git (source)."""
     version_label = str(update_info.get("version") or "").strip()
@@ -447,6 +448,9 @@ def download_and_apply_update(
                 auto_relaunch=auto_relaunch,
             )
             script_path.write_text(script_text, encoding="utf-8")
+            if should_abort and should_abort():
+                shutil.rmtree(stage_dir, ignore_errors=True)
+                return False, "Update postponed while recording or editing steps."
             _emit_progress(progress_cb, "Applying update and restarting...", 100, 100)
             _launch_detached_script(script_path, sys_name)
             if on_exit:

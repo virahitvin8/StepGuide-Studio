@@ -21,7 +21,7 @@ jobs:
           - os: windows-latest
             artifact_name: StepGuideStudio-windows
             asset_glob: dist/StepGuideStudio-windows-x86_64.exe
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
             artifact_name: StepGuideStudio-linux
             asset_glob: |
               dist/StepGuideStudio-linux-*.tar.gz
@@ -51,7 +51,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-tk x11-utils scrot xvfb libfuse2 libgl1 libglib2.0-0
+          sudo apt-get install -y python3-tk x11-utils scrot xvfb libgl1 libglib2.0-0
+          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2
 
       - name: Install Python dependencies
         run: |
@@ -63,6 +64,7 @@ jobs:
         run: |
           python -m py_compile version.py updater.py platform_hooks.py stylus_engine.py capture.py video_engine.py exporter.py app.py build_installer.py
           xvfb-run -a python -c "import version, updater, capture, platform_hooks, stylus_engine, video_engine, exporter, app, imageio_ffmpeg, numpy; print('Imports OK:', version.__version__, 'ffmpeg:', video_engine.get_ffmpeg_exe())"
+          xvfb-run -a python -c "import threading, time, tkinter as tk; from PIL import Image; import app; root = tk.Tk(className='StepGuideStudio'); a = app.StepGuideApp(root); a.start_recording(); img = Image.new('RGB', (800, 600), (20, 30, 40)); a._on_background_capture(img, {'type': 'click', 'x': 120, 'y': 140, 'color': '#E53935', 'button': 'left'}, {'app': 'Chrome', 'title': 'Test', 'win_id': '0x1'}); root.after(500, lambda: (a.quick_dialog.keep() if a.quick_dialog else None)); root.after(900, lambda: (a.stop_recording(), a._on_close())); root.mainloop(); assert len(a.project['steps']) == 1; print('Capture dialog Xvfb test OK')"
 
       - name: Verify syntax and imports (Windows)
         if: runner.os == 'Windows'
