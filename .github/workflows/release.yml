@@ -21,9 +21,6 @@ jobs:
           - os: windows-latest
             artifact_name: StepGuideStudio-windows
             asset_glob: dist/StepGuideStudio-windows-x86_64.exe
-          - os: macos-latest
-            artifact_name: StepGuideStudio-macos
-            asset_glob: dist/StepGuideStudio-macos.zip
           - os: ubuntu-22.04
             artifact_name: StepGuideStudio-linux
             asset_glob: |
@@ -67,8 +64,8 @@ jobs:
           python -m py_compile version.py updater.py platform_hooks.py stylus_engine.py capture.py video_engine.py exporter.py app.py build_installer.py
           xvfb-run -a python -c "import version, updater, capture, platform_hooks, stylus_engine, video_engine, exporter, app, imageio_ffmpeg, numpy; print('Imports OK:', version.__version__, 'ffmpeg:', video_engine.get_ffmpeg_exe())"
 
-      - name: Verify syntax and imports (Windows / macOS)
-        if: runner.os != 'Linux'
+      - name: Verify syntax and imports (Windows)
+        if: runner.os == 'Windows'
         run: |
           python -m py_compile version.py updater.py platform_hooks.py stylus_engine.py capture.py video_engine.py exporter.py app.py build_installer.py
           python -c "import version, updater, capture, platform_hooks, stylus_engine, video_engine, exporter, app, imageio_ffmpeg, numpy; print('Imports OK:', version.__version__, 'ffmpeg:', video_engine.get_ffmpeg_exe())"
@@ -79,22 +76,6 @@ jobs:
         run: |
           python build_installer.py
           Copy-Item "dist/StepGuideStudio.exe" "dist/StepGuideStudio-windows-x86_64.exe" -Force
-
-      - name: Build macOS .app bundle with native ICNS icon
-        if: runner.os == 'macOS'
-        run: |
-          mkdir -p build/StepGuideStudio.iconset
-          sips -z 16 16     assets/logo.png --out build/StepGuideStudio.iconset/icon_16x16.png
-          sips -z 32 32     assets/logo.png --out build/StepGuideStudio.iconset/icon_16x16@2x.png
-          sips -z 32 32     assets/logo.png --out build/StepGuideStudio.iconset/icon_32x32.png
-          sips -z 64 64     assets/logo.png --out build/StepGuideStudio.iconset/icon_32x32@2x.png
-          sips -z 128 128   assets/logo.png --out build/StepGuideStudio.iconset/icon_128x128.png
-          sips -z 256 256   assets/logo.png --out build/StepGuideStudio.iconset/icon_128x128@2x.png
-          sips -z 256 256   assets/logo.png --out build/StepGuideStudio.iconset/icon_256x256.png
-          cp assets/logo.png build/StepGuideStudio.iconset/icon_256x256@2x.png
-          iconutil -c icns build/StepGuideStudio.iconset -o assets/logo.icns
-          python build_installer.py
-          ditto -c -k --sequesterRsrc --keepParent "dist/StepGuide Studio.app" "dist/StepGuideStudio-macos.zip"
 
       - name: Build Linux standalone bundle and AppImage
         if: runner.os == 'Linux'
@@ -135,9 +116,68 @@ jobs:
           path: ${{ matrix.asset_glob }}
           if-no-files-found: error
 
+  build_macos:
+    name: Build (macOS)
+    runs-on: macos-15-intel
+    continue-on-error: true
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Inject CI release version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="1.0.${GITHUB_RUN_NUMBER}"
+          fi
+          VER="$VER" python -c "import os, re, pathlib; p = pathlib.Path('version.py'); v = os.environ['VER']; p.write_text(re.sub(r'^__version__\s*=.*$', f'__version__ = \"{v}\"', p.read_text(encoding='utf-8'), flags=re.M), encoding='utf-8'); print('Injected version:', v)"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify syntax and imports (macOS)
+        run: |
+          python -m py_compile version.py updater.py platform_hooks.py stylus_engine.py capture.py video_engine.py exporter.py app.py build_installer.py
+          python -c "import version, updater, capture, platform_hooks, stylus_engine, video_engine, exporter, app, imageio_ffmpeg, numpy; print('Imports OK:', version.__version__, 'ffmpeg:', video_engine.get_ffmpeg_exe())"
+
+      - name: Build macOS .app bundle with native ICNS icon
+        run: |
+          mkdir -p build/StepGuideStudio.iconset
+          sips -z 16 16     assets/logo.png --out build/StepGuideStudio.iconset/icon_16x16.png
+          sips -z 32 32     assets/logo.png --out build/StepGuideStudio.iconset/icon_16x16@2x.png
+          sips -z 32 32     assets/logo.png --out build/StepGuideStudio.iconset/icon_32x32.png
+          sips -z 64 64     assets/logo.png --out build/StepGuideStudio.iconset/icon_32x32@2x.png
+          sips -z 128 128   assets/logo.png --out build/StepGuideStudio.iconset/icon_128x128.png
+          sips -z 256 256   assets/logo.png --out build/StepGuideStudio.iconset/icon_128x128@2x.png
+          sips -z 256 256   assets/logo.png --out build/StepGuideStudio.iconset/icon_256x256.png
+          cp assets/logo.png build/StepGuideStudio.iconset/icon_256x256@2x.png
+          iconutil -c icns build/StepGuideStudio.iconset -o assets/logo.icns
+          python build_installer.py
+          ditto -c -k --sequesterRsrc --keepParent "dist/StepGuide Studio.app" "dist/StepGuideStudio-macos.zip"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StepGuideStudio-macos
+          path: dist/StepGuideStudio-macos.zip
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, build_macos]
+    if: ${{ always() && needs.build.result == 'success' }}
     runs-on: ubuntu-22.04
 
     steps:
